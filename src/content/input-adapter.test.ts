@@ -53,6 +53,9 @@ describe('reading', () => {
 
     const ed = editable('<p>one</p><p>two</p>');
     expect(readElementText(ed, cfg.read)).toBe('one\ntwo');
+    expect(readElementText(editable('<p>a</p><p><br></p><p>b</p>'), cfg.read)).toBe('a\n\nb');
+    expect(readElementText(editable('a<br>b<div>c</div>'), cfg.read)).toBe('a\nb\nc');
+    expect(readElementText(editable('<p><span>x</span><em>y</em></p>'), cfg.read)).toBe('xy');
     expect(readElementText(editable('<p><br></p>'), cfg.read)).toBe('');
   });
 

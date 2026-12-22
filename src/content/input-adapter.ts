@@ -32,6 +32,40 @@ export function sameInputText(a: string, b: string): boolean {
   return squash(a) === squash(b);
 }
 
+const BLOCK_TAGS = new Set([
+  'P', 'DIV', 'LI', 'UL', 'OL', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'BLOCKQUOTE', 'TR', 'SECTION',
+]);
+
+/**
+ * Text of a contenteditable with exactly one `\n` per line break or block boundary. `innerText`
+ * is not used because Chrome renders adjacent `<p>` elements as a blank line (`a\n\nb`), which
+ * would double the blank lines every time a rewritten prompt is written back paragraph by
+ * paragraph.
+ */
+export function extractEditableText(root: Element): string {
+  let out = '';
+  const endLine = (): void => {
+    if (out !== '' && !out.endsWith('\n')) out += '\n';
+  };
+  const visit = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out += (node as Text).data;
+      return;
+    }
+    if (!(node instanceof Element)) return;
+    if (node.tagName === 'BR') {
+      out += '\n';
+      return;
+    }
+    const block = BLOCK_TAGS.has(node.tagName);
+    if (block) endLine();
+    node.childNodes.forEach(visit);
+    if (block) endLine();
+  };
+  root.childNodes.forEach(visit);
+  return out;
+}
+
 export function readElementText(
   el: EditableElement,
   strategies: readonly InputReadStrategy[],
@@ -39,8 +73,7 @@ export function readElementText(
   for (const strategy of strategies) {
     if (strategy === 'value' && isTextControl(el)) return normalizeInputText(el.value);
     if (strategy === 'inner-text' && !isTextControl(el)) {
-      const text = el.innerText ?? el.textContent;
-      if (typeof text === 'string') return normalizeInputText(text);
+      return normalizeInputText(extractEditableText(el));
     }
   }
   return undefined;
