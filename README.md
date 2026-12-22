@@ -48,7 +48,7 @@ are git-ignored. Then `npm run build`.
 ## Project layout
 
 - `src/detection/` — regex detectors, merge logic, types
-- `src/config/chat-sites.ts` — chat DOM selectors (empty until user-verified slice)
+- `src/sites/config.ts` — per-site chat DOM selectors and input/send strategies (Gemini entry unverified; see docs/ARCHITECTURE-interception.md)
 - `src/firebase/` — Firebase init (env config, App Check debug wiring)
 - `src/inference/` — hybrid model client, offscreen host, service-worker bridge, mode logic
 - `src/diagnostics/` — manual verification page

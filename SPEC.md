@@ -5,7 +5,7 @@ Chrome MV3 extension for the #BuildHybridAI 2026 hackathon: detect sensitive dat
 ## Working rules (non-negotiable)
 
 1. **Firebase**: Never guess API names or SDK methods. Read official documentation. Mark anything unverified in PRs/issues for human verification.
-2. **Selectors**: Chat-site DOM selectors live only in `src/config/chat-sites.ts`.
+2. **Selectors**: Chat-site DOM selectors live only in `src/sites/config.ts`.
 3. **Privacy**: Never persist placeholder mappings to disk nor **log raw prompt text** (including `console.log` of user input).
 4. **Tests**: Write tests **before** merge/dedupe logic and **before** the streaming rehydration buffer (adversarial tests first for rehydration).
 5. **Slices**: Vertical slices, one PR theme at a time; small commits per working piece.
@@ -33,7 +33,7 @@ Chrome MV3 extension for the #BuildHybridAI 2026 hackathon: detect sensitive dat
 ## Extension architecture (MV3)
 
 - **Service worker**: message hub; detection orchestration (no prompt logging).
-- **Content script**: future prompt interception; pings background on load.
+- **Content script**: pings background on load; chat-site interception design in `docs/ARCHITECTURE-interception.md` (protocol in `src/protocol/`, selectors in `src/sites/config.ts`).
 - **Popup**: connection status stub; options/preview later.
 
 ## Hybrid inference (Firebase AI Logic)
