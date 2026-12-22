@@ -127,12 +127,18 @@ export interface ResponseObserverTimings {
   hardCapMs: number;
   /** Trailing throttle for restore passes; 0 runs a pass synchronously per mutation batch. */
   throttleMs: number;
+  /**
+   * Safety-net rescan interval. A MutationObserver cannot see inside shadow roots it was never
+   * attached to, so new roots are only discovered by rescanning. 0 or undefined disables it.
+   */
+  pollMs?: number;
 }
 
 export const DEFAULT_OBSERVER_TIMINGS: ResponseObserverTimings = {
   idleMs: 1500,
   hardCapMs: 120_000,
   throttleMs: 50,
+  pollMs: 250,
 };
 
 export type ObserverEndReason = 'idle' | 'hard-cap' | 'stopped';
@@ -175,6 +181,7 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let capTimer: ReturnType<typeof setTimeout> | undefined;
   let throttleTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollTimer: ReturnType<typeof setInterval> | undefined;
   let started = false;
   let ended = false;
   let responded = false;
@@ -221,11 +228,13 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
     finish('idle');
   };
 
-  const process = (): void => {
+  const process = (activity: boolean): void => {
     if (ended) return;
     const messages = currentMessages();
+    let firstResponse = false;
     if (messages.length > 0 && !responded) {
       responded = true;
+      firstResponse = true;
       callbacks.onFirstResponse?.();
     }
     sweep(messages);
@@ -233,19 +242,19 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
     // Our own writes queue mutation records; drop them so they neither re-trigger a pass nor count
     // as site activity. Records from the site cannot interleave inside this synchronous call.
     observer?.takeRecords?.();
-    if (responded) armIdle();
+    if (responded && (activity || firstResponse)) armIdle();
   };
 
   const schedule = (): void => {
     if (ended) return;
     if (timings.throttleMs <= 0) {
-      process();
+      process(true);
       return;
     }
     if (throttleTimer !== undefined) return;
     throttleTimer = setTimeout(() => {
       throttleTimer = undefined;
-      process();
+      process(true);
     }, timings.throttleMs);
   };
 
@@ -264,6 +273,8 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
     if (idleTimer !== undefined) clearTimeout(idleTimer);
     if (capTimer !== undefined) clearTimeout(capTimer);
     if (throttleTimer !== undefined) clearTimeout(throttleTimer);
+    if (pollTimer !== undefined) clearInterval(pollTimer);
+    pollTimer = undefined;
     idleTimer = undefined;
     capTimer = undefined;
     throttleTimer = undefined;
@@ -277,7 +288,8 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
       observer = new MutationObserver(schedule);
       ensureWatching();
       capTimer = setTimeout(() => finish('hard-cap'), timings.hardCapMs);
-      process();
+      if (timings.pollMs) pollTimer = setInterval(() => process(false), timings.pollMs);
+      process(true);
     },
     hasResponse: () => responded,
     isStreaming: indicatorVisible,
