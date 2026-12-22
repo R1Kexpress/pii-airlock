@@ -14,6 +14,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/deploy-hosting.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,10 +24,41 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+
+      - name: Check Firebase deploy credentials
+        id: deploy_gate
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+        run: |
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT" ] && [ -n "$FIREBASE_PROJECT_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Hosting deploy skipped (credentials not configured)
+        if: steps.deploy_gate.outputs.ready != 'true'
+        run: |
+          {
+            echo "## Firebase Hosting deploy skipped"
+            echo ""
+            echo "This run built nothing to Firebase because credentials are missing."
+            echo ""
+            echo "Add these under **Settings → Secrets and variables → Actions**:"
+            echo ""
+            echo "| Name | Type | Purpose |"
+            echo "|------|------|---------|"
+            echo "| \`FIREBASE_SERVICE_ACCOUNT\` | Secret | Full JSON key for a service account that can deploy Hosting |"
+            echo "| \`FIREBASE_PROJECT_ID\` | Variable | Your Firebase project ID |"
+            echo ""
+            echo "Then push to \`main\` again or use **Actions → Deploy Firebase Hosting → Run workflow**."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Hosting deploy skipped::Set FIREBASE_SERVICE_ACCOUNT (secret) and FIREBASE_PROJECT_ID (variable) to enable deploy."
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '20'
           cache: npm
@@ -38,9 +70,19 @@ jobs:
         run: npm run build:site
 
       - name: Authenticate to Google Cloud
+        if: steps.deploy_gate.outputs.ready == 'true'
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
       - name: Deploy Hosting
-        run: npx firebase-tools@latest deploy --only hosting --project "${{ vars.FIREBASE_PROJECT_ID }}"
+        if: steps.deploy_gate.outputs.ready == 'true'
+        run: |
+          npx firebase-tools@latest deploy --only hosting --project "${{ vars.FIREBASE_PROJECT_ID }}"
+          {
+            echo "## Firebase Hosting deployed"
+            echo ""
+            echo "Project: \`${{ vars.FIREBASE_PROJECT_ID }}\`"
+            echo ""
+            echo "Open the Hosting URL from the deploy log above (typically \`https://<project-id>.web.app\`)."
+          } >> "$GITHUB_STEP_SUMMARY"

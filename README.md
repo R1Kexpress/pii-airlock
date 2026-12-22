@@ -89,14 +89,14 @@ firebase login
 firebase use --add              # pick your Firebase project
 ```
 
-### GitHub Actions (push to `main`)
+### GitHub Actions (push to `main` or manual)
 
-In the repository **Settings → Secrets and variables → Actions**:
+The [Deploy Firebase Hosting](.github/workflows/deploy-hosting.yml) workflow always runs `npm run build:site` when triggered. **Firebase deploy runs only** when both credentials below are set; otherwise the job finishes successfully with a skip notice in the run summary (no auth error).
 
-1. **Secret** `FIREBASE_SERVICE_ACCOUNT` — JSON for a Google service account with Firebase Hosting Admin (create in Google Cloud → IAM → Service accounts → Keys). Paste the full JSON file contents.
-2. **Variable** `FIREBASE_PROJECT_ID` — your Firebase project ID (plain text, not secret).
-
-After merging to `main`, the [Deploy Firebase Hosting](.github/workflows/deploy-hosting.yml) workflow runs `npm run build:site` and `firebase deploy --only hosting`.
+1. In **Settings → Secrets and variables → Actions**, add:
+   - **Secret** `FIREBASE_SERVICE_ACCOUNT` — JSON for a Google service account with Firebase Hosting Admin (Google Cloud → IAM → Service accounts → Keys). Paste the full JSON file contents.
+   - **Variable** `FIREBASE_PROJECT_ID` — your Firebase project ID (plain text, not secret).
+2. Push to `main` (paths in the workflow) or run **Actions → Deploy Firebase Hosting → Run workflow**.
 
 Manual deploy from your machine:
 
