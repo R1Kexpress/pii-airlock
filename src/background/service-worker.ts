@@ -1,5 +1,6 @@
 import { detectPiiRegex } from '../detection/regex';
 import { registerInferenceBridge } from '../inference/bridge';
+import { registerProtectHandler } from './protect-handler';
 import {
   type ExtensionMessage,
   MessageType,
@@ -26,6 +27,7 @@ void ensureDefaultSettings().then(() => {
 });
 
 registerInferenceBridge();
+registerProtectHandler();
 
 chrome.runtime.onMessage.addListener(
   (
