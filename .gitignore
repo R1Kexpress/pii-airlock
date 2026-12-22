@@ -1,5 +1,7 @@
 node_modules/
 dist/
+site/dist/
+pii-airlock-v*.zip
 *.log
 .DS_Store
 .env

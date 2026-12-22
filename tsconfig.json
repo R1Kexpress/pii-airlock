@@ -9,7 +9,18 @@
     "noEmit": true,
     "isolatedModules": true,
     "resolveJsonModule": true,
-    "types": ["chrome", "vitest/globals"]
+    "types": ["chrome", "vitest/globals"],
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"]
+    }
   },
-  "include": ["src/**/*", "vite.config.ts", "vitest.config.ts", "eslint.config.js"]
+  "include": [
+    "src/**/*",
+    "site/**/*",
+    "vite.config.ts",
+    "vite.site.config.ts",
+    "vitest.config.ts",
+    "eslint.config.js"
+  ]
 }

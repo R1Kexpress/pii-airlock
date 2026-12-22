@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="PII Airlock — Chrome extension that detects sensitive data in chat prompts, masks it before send, and restores placeholders in responses. Hybrid on-device and cloud inference via Firebase AI Logic."
+    />
+    <title>PII Airlock — Hybrid AI privacy for chat prompts</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M9 15h14v2H9zm0 5h10v2H9z' fill='%23fff'/%3E%3Cpath d='M16 6l7 4v12l-7 4-7-4V10z' fill='none' stroke='%23fff' stroke-width='1.5'/%3E%3C/svg%3E" />
+    <script type="module" src="/main.ts"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="PII Airlock home">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-text">PII Airlock</span>
+        </a>
+        <nav class="nav" aria-label="Primary">
+          <a href="#how-it-works">How it works</a>
+          <a href="#privacy">Privacy</a>
+          <a href="#live-demo">Try it</a>
+          <a href="#install">Install</a>
+          <a class="nav-cta" href="https://github.com/R1Kexpress/pii-airlock" rel="noopener noreferrer">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow">Chrome extension · Firebase AI Logic · #BuildHybridAI</p>
+            <h1>Keep secrets out of chat prompts</h1>
+            <p class="lead">
+              PII Airlock sits between you and chat sites: it finds sensitive data in what you type,
+              replaces it with stable placeholders before send, then puts the real values back in
+              streamed replies—so models and logs see tokens like <code>[EMAIL_1]</code>, not your
+              actual email.
+            </p>
+            <div class="hero-actions">
+              <a class="button primary" href="#live-demo">Try the regex demo</a>
+              <a class="button secondary" href="#install">Install the extension</a>
+            </div>
+            <p class="hero-note">
+              Open source under
+              <a href="https://github.com/R1Kexpress/pii-airlock/blob/main/LICENSE">Apache License 2.0</a>.
+            </p>
+          </div>
+          <div class="hero-card" aria-hidden="true">
+            <div class="hero-card-label">Outbound (masked)</div>
+            <pre class="hero-snippet">Please reset access for [EMAIL_1] — callback [PHONE_1].</pre>
+            <div class="hero-card-label">Inbound (restored)</div>
+            <pre class="hero-snippet">Done. We emailed jane@company.com and will call 555-0142.</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="how-it-works">
+        <div class="container">
+          <h2>How it works</h2>
+          <div class="card-grid three">
+            <article class="card">
+              <h3>Detect</h3>
+              <p>
+                Fast regex detectors flag SSNs, payment cards (Luhn), emails, phones, API-key-shaped
+                strings, and IBANs. Optional model-assisted detection adds context the patterns miss.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Mask</h3>
+              <p>
+                A session vault maps each value to a placeholder token. The prompt that leaves the
+                extension uses those tokens instead of raw secrets.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Restore</h3>
+              <p>
+                As the assistant streams back, placeholders in the response are swapped for the
+                in-memory originals—only inside your browser session.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section alt" id="hybrid">
+        <div class="container split">
+          <div>
+            <h2>Hybrid inference with Firebase AI Logic</h2>
+            <p>
+              When model-assisted detection is enabled, the extension uses
+              <strong>Firebase AI Logic</strong> with a <em>prefer on-device</em> policy: Gemini Nano
+              runs in an offscreen document when the browser exposes the on-device model APIs, and
+              falls back to Google’s cloud Gemini when it does not.
+            </p>
+            <ul class="check-list">
+              <li>The popup and diagnostics page report which backend actually ran (<code>inferenceSource</code>)—never your prompt text.</li>
+              <li>Strict JSON schemas keep model output structured for merging with regex hits.</li>
+              <li>Regex-only mode still works when you disable model detection or stay offline.</li>
+            </ul>
+          </div>
+          <figure class="flow-diagram" role="img" aria-label="Diagram: prompt text flows through regex and optional hybrid model detection, then rewriting, then the chat site; responses stream back through restoration.">
+            <pre class="mermaid-ish">Your keystrokes
+    │
+    ▼
+┌─────────────┐     ┌──────────────────┐
+│ Regex layer │────▶│ Optional hybrid  │
+└─────────────┘     │ Firebase AI Logic │
+    │               │ (Nano → cloud)    │
+    └───────────────┴────────┬─────────┘
+                             ▼
+                    Placeholder rewrite
+                             │
+                             ▼
+                      Chat site API
+                             │
+                             ▼
+                    Streamed response
+                             │
+                             ▼
+                    Restore placeholders</pre>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section" id="privacy">
+        <div class="container narrow">
+          <h2>Privacy model (precise)</h2>
+          <p class="lede">
+            PII Airlock reduces accidental disclosure; it is not an anonymity guarantee. Here is what
+            leaves your device and when:
+          </p>
+          <dl class="privacy-dl">
+            <div>
+              <dt>Regex detection (extension &amp; this demo page)</dt>
+              <dd>
+                Runs entirely in your browser on the text you provide. This hosted demo performs
+                <strong>no network requests</strong> and does not log your input.
+              </dd>
+            </div>
+            <div>
+              <dt>Model-assisted detection (extension only)</dt>
+              <dd>
+                When enabled, prompt text (or segments of it, depending on settings) is sent to
+                <strong>Firebase AI Logic</strong>—on-device when available, otherwise Google’s cloud
+                Gemini endpoint. That is the main network exposure for raw content.
+              </dd>
+            </div>
+            <div>
+              <dt>What chat sites receive</dt>
+              <dd>
+                The extension aims to send the <strong>masked</strong> prompt (placeholders), not the
+                original secrets. Chat providers still see your account, metadata, and the masked
+                content you submit.
+              </dd>
+            </div>
+            <div>
+              <dt>Placeholder vault</dt>
+              <dd>
+                Mappings live in memory for the session (and extension session storage for run
+                metadata only). They are <strong>not</strong> written to disk as part of the vault design,
+                and the code must not log raw prompt text.
+              </dd>
+            </div>
+            <div>
+              <dt>Telemetry (optional Firebase features)</dt>
+              <dd>
+                Anonymized counters via Firestore/App Check may be enabled in later slices—never raw
+                prompt bodies. See the repo README and <code>SPEC.md</code> for the current slice.
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="section alt" id="live-demo">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2>Try it here — regex layer only</h2>
+              <p>
+                Paste sample text below. Detection, masking, and restore run locally in this tab using
+                the same <code>src/detection</code> and <code>src/vault</code> modules as the extension build.
+              </p>
+            </div>
+            <div class="demo-toolbar">
+              <button type="button" class="button secondary" id="demo-sample">Load sample</button>
+              <button type="button" class="button ghost" id="demo-clear">Clear</button>
+            </div>
+          </div>
+
+          <div class="demo-grid" id="live-demo">
+            <label class="field">
+              <span class="field-label">Your prompt</span>
+              <textarea id="demo-input" rows="6" spellcheck="false" autocomplete="off" placeholder="Paste text containing emails, phone numbers, cards, etc."></textarea>
+            </label>
+
+            <div class="demo-panels">
+              <div class="demo-panel">
+                <h3>Detections</h3>
+                <ul class="demo-findings" id="demo-findings" aria-live="polite"></ul>
+              </div>
+              <div class="demo-panel">
+                <h3>Highlighted input</h3>
+                <div class="demo-readout" id="demo-original-view" aria-live="polite"></div>
+              </div>
+            </div>
+
+            <label class="field">
+              <span class="field-label">Masked outbound preview</span>
+              <output class="demo-readout code" id="demo-masked-output" for="demo-input"></output>
+            </label>
+
+            <label class="field">
+              <span class="field-label">Simulated assistant reply (with placeholders)</span>
+              <textarea id="demo-response" rows="3" spellcheck="false" autocomplete="off" placeholder="Optional — defaults to a sample reply using placeholders."></textarea>
+            </label>
+
+            <label class="field">
+              <span class="field-label">Restored reply (what you would read)</span>
+              <output class="demo-readout code" id="demo-restored-output" for="demo-response"></output>
+            </label>
+
+            <p class="demo-status" id="demo-status" role="status"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="demo-video">
+        <div class="container narrow">
+          <h2>Demo video</h2>
+          <p>
+            A walkthrough will be embedded here after upload to YouTube (hackathon submission, max
+            3 minutes). Replace the placeholder block below with your video ID.
+          </p>
+          <div class="video-shell" role="region" aria-label="Demo video placeholder">
+            <div class="video-placeholder">
+              <p><strong>Video coming soon</strong></p>
+              <p class="video-hint">
+                Paste an embed when ready, for example:
+                <code>&lt;iframe … src="https://www.youtube.com/embed/VIDEO_ID"&gt;</code>
+              </p>
+            </div>
+            <!--
+            <iframe
+              title="PII Airlock demo"
+              width="560"
+              height="315"
+              src="https://www.youtube.com/embed/VIDEO_ID"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowfullscreen
+              loading="lazy"
+            ></iframe>
+            -->
+          </div>
+        </div>
+      </section>
+
+      <section class="section alt" id="install">
+        <div class="container split">
+          <div>
+            <h2>Install the extension</h2>
+            <ol class="install-steps">
+              <li>
+                Clone the repo:
+                <pre><code>git clone https://github.com/R1Kexpress/pii-airlock.git
+cd pii-airlock</code></pre>
+              </li>
+              <li>
+                Install dependencies and build:
+                <pre><code>npm install
+cp .env.example .env.local   # Firebase web config — not committed
+npm run build</code></pre>
+              </li>
+              <li>
+                Load in Chrome: open <code>chrome://extensions</code>, enable <strong>Developer mode</strong>,
+                choose <strong>Load unpacked</strong>, and select the <code>dist/</code> folder.
+              </li>
+              <li>
+                Open the popup to confirm the extension is connected. Use the diagnostics page linked from
+                the popup to verify on-device vs cloud inference (requires your Firebase project).
+              </li>
+            </ol>
+            <p>
+              Pre-built zips are attached to
+              <a href="https://github.com/R1Kexpress/pii-airlock/releases">GitHub Releases</a> on version tags
+              (<code>v*</code>) via CI.
+            </p>
+          </div>
+          <aside class="card install-aside">
+            <h3>Requirements</h3>
+            <ul>
+              <li>Node.js 20+ and npm 10+</li>
+              <li>Google Chrome (MV3)</li>
+              <li>Firebase project for hybrid model detection (optional for regex-only)</li>
+            </ul>
+            <h3>Repository</h3>
+            <p>
+              <a href="https://github.com/R1Kexpress/pii-airlock">github.com/R1Kexpress/pii-airlock</a>
+            </p>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p>© <span id="year"></span> PII Airlock contributors</p>
+        <p>
+          Licensed under the
+          <a href="https://github.com/R1Kexpress/pii-airlock/blob/main/LICENSE">Apache License, Version 2.0</a>.
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>
