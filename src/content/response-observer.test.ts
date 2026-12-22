@@ -152,6 +152,20 @@ describe('response observer', () => {
     expect(fresh.textContent).toBe(`${EMAIL} new`);
   });
 
+  it('processes a pre-existing container that the site reuses for the new answer', async () => {
+    const { observer, onEnd } = setup('<model-response id="reused">[EMAIL_1] previous answer</model-response>');
+    const reused = document.getElementById('reused')!;
+    observer.start();
+    await tick(10);
+    expect(reused.textContent).toBe('[EMAIL_1] previous answer');
+    reused.textContent = '';
+    await tick(5);
+    reused.textContent = 'Now [SSN_1]';
+    await tick(100);
+    expect(reused.textContent).toBe(`Now ${SSN}`);
+    expect(onEnd).toHaveBeenCalled();
+  });
+
   it('keeps the turn open while the streaming indicator is visible', async () => {
     const { observer, chat, onEnd } = setup();
     observer.start();

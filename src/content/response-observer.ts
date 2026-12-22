@@ -4,8 +4,9 @@
  * Restored text contains no tokens, so repeating the pass is safe whether the site appends to a
  * text node or replaces it. Tokens split across adjacent inline text nodes are joined per block.
  *
- * Only message elements that did NOT exist when the observer started are touched: older answers
- * keep their placeholders, because the vault of a previous turn is gone and token numbers restart.
+ * Only message elements that did NOT exist when the observer started, or whose content changed
+ * since (a site reusing one container), are touched: older answers keep their placeholders,
+ * because the vault of a previous turn is gone and token numbers restart.
  * Never logs or stores text.
  */
 
@@ -20,6 +21,16 @@ const INLINE_TAGS = new Set([
 ]);
 
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA']);
+
+/** FNV-1a. Used only to notice that a pre-existing element changed; the text is not kept. */
+function hashText(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
 
 const TOKEN_RE = /\[[A-Z][A-Z0-9_]*_\d+\]/g;
 
@@ -175,7 +186,8 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
   const root = deps.root ?? document;
   const timings = deps.timings ?? DEFAULT_OBSERVER_TIMINGS;
 
-  const baseline = new WeakSet<Element>();
+  const baseline = new WeakMap<Element, number>();
+  const adopted = new WeakSet<Element>();
   const watchedRoots = new Set<Node>();
   let observer: MutationObserver | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -187,8 +199,16 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
   let responded = false;
   let tokensRestored = 0;
 
-  const isOurMessage = (el: Element): boolean =>
-    !baseline.has(el) && !closestMatchesAny(el, site.response.userMessageSelectors);
+  // A message element that existed at start belongs to an earlier turn, unless the site reuses
+  // it for this answer, which shows as its content changing while the turn is running.
+  const isOurMessage = (el: Element): boolean => {
+    if (closestMatchesAny(el, site.response.userMessageSelectors)) return false;
+    const before = baseline.get(el);
+    if (before === undefined || adopted.has(el)) return true;
+    if (hashText(el.textContent ?? '') === before) return false;
+    adopted.add(el);
+    return true;
+  };
 
   const currentMessages = (): Element[] => findAllDeep(root, site.response.messageSelectors, isOurMessage);
 
@@ -284,7 +304,9 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
     start() {
       if (started || ended) return;
       started = true;
-      for (const el of findAllDeep(root, site.response.messageSelectors)) baseline.add(el);
+      for (const el of findAllDeep(root, site.response.messageSelectors)) {
+        baseline.set(el, hashText(el.textContent ?? ''));
+      }
       observer = new MutationObserver(schedule);
       ensureWatching();
       capTimer = setTimeout(() => finish('hard-cap'), timings.hardCapMs);
