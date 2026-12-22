@@ -1,28 +1,33 @@
 # PII Airlock
 
-Chrome extension (Manifest V3) for the [#BuildHybridAI 2026](https://buildhybridai.devpost.com/) hackathon: detect sensitive data in chat prompts, mask it before send, and restore it in responses. This repo is built in vertical slices; **slice 1** ships MV3 scaffolding, regex PII detectors, merge/dedupe logic, and unit tests. Firebase AI Logic hybrid inference is a follow-up slice (APIs must be verified against official docs — nothing is guessed here).
+Chrome extension (Manifest V3) for the [#BuildHybridAI 2026](https://buildhybridai.devpost.com/) hackathon: detect sensitive data in chat prompts, mask it before send, and restore it in responses. Hybrid inference uses **Firebase AI Logic** (Gemini Nano on-device when the browser supports it, cloud fallback otherwise).
+
+## Live demo & landing page
+
+The static site in [`site/`](site/) explains the product, documents the privacy model, and includes an **in-browser regex demo** (same `src/detection` and `src/vault` code as the extension—no network calls on the demo page).
+
+| Artifact | How to open |
+|----------|-------------|
+| Local preview | `npm run build:site` then `npx serve site/dist` (or any static file server) |
+| Hosted URL | Deploy with Firebase Hosting (see [Deploy hosting](#deploy-hosting) below) |
+
+Replace the YouTube placeholder in `site/index.html` when your demo video is ready.
 
 ## Requirements
 
 - Node.js 20+
 - npm 10+
+- Google Chrome (for the extension)
 
 ## Setup
 
 ```bash
+git clone https://github.com/R1Kexpress/pii-airlock.git
+cd pii-airlock
 npm install
 ```
 
-## Scripts
-
-| Command        | Purpose                          |
-|----------------|----------------------------------|
-| `npm run dev`  | Vite dev build with CRX HMR      |
-| `npm run build`| Production extension to `dist/`  |
-| `npm test`     | Vitest unit tests                |
-| `npm run lint` | ESLint                           |
-
-## Firebase AI Logic (hybrid inference)
+### Firebase config (extension hybrid inference)
 
 Config is injected at build time and never committed. Copy `.env.example` to `.env.local`, fill in
 the Firebase web config, and (for debug builds) `VITE_APPCHECK_DEBUG_TOKEN` (`true` to have the SDK
@@ -37,24 +42,69 @@ are git-ignored. Then `npm run build`.
   the on-device model (needs a click), checks `LanguageModel` in the page and in the offscreen
   host, and runs detection per mode.
 
-## Load unpacked (manual check in Chrome)
+## Scripts
 
-1. Run `npm run build`.
+| Command | Purpose |
+|---------|---------|
+| `npm run dev` | Vite dev build with CRX HMR |
+| `npm run build` | Production extension to `dist/` |
+| `npm run build:site` | Landing page + demo to `site/dist/` |
+| `npm run package:extension` | Zip `dist/` → `pii-airlock-v<version>.zip` (run `build` first) |
+| `npm test` | Vitest unit tests |
+| `npm run lint` | ESLint |
+
+## Install the extension (load unpacked)
+
+1. Run `npm run build` (with `.env.local` filled in if you use model detection).
 2. Open `chrome://extensions`, enable **Developer mode**.
 3. **Load unpacked** → select the `dist/` directory.
 4. Open the extension popup; status should show **Extension connected**.
 5. On any page, the content script should load without errors (see service worker / page console — no prompt text is logged).
 
+### Pre-built release zip
+
+On version tags (`v*`), CI builds the extension and attaches `pii-airlock-v*.zip` to [GitHub Releases](https://github.com/R1Kexpress/pii-airlock/releases). Unzip and load the folder contents via **Load unpacked** (you still need valid Firebase env values in a local rebuild for hybrid inference).
+
+## Deploy hosting
+
+Hosting is configured in [`firebase.json`](firebase.json) (`site/dist` after `npm run build:site`). Firestore rules in the same file are unchanged.
+
+### One-time setup (your machine)
+
+```bash
+npm install -g firebase-tools   # or use npx firebase-tools
+firebase login
+firebase use --add              # pick your Firebase project
+```
+
+### GitHub Actions (push to `main`)
+
+In the repository **Settings → Secrets and variables → Actions**:
+
+1. **Secret** `FIREBASE_SERVICE_ACCOUNT` — JSON for a Google service account with Firebase Hosting Admin (create in Google Cloud → IAM → Service accounts → Keys). Paste the full JSON file contents.
+2. **Variable** `FIREBASE_PROJECT_ID` — your Firebase project ID (plain text, not secret).
+
+After merging to `main`, the [Deploy Firebase Hosting](.github/workflows/deploy-hosting.yml) workflow runs `npm run build:site` and `firebase deploy --only hosting`.
+
+Manual deploy from your machine:
+
+```bash
+npm run build:site
+firebase deploy --only hosting
+```
+
 ## Project layout
 
+- `site/` — public landing page and client-side regex demo
 - `src/detection/` — regex detectors, merge logic, types
-- `src/config/chat-sites.ts` — chat DOM selectors (empty until user-verified slice)
+- `src/vault/` — placeholder vault, rewrite, restore
+- `src/config/chat-sites.ts` — chat DOM selectors
 - `src/firebase/` — Firebase init (env config, App Check debug wiring)
-- `src/inference/` — hybrid model client, offscreen host, service-worker bridge, mode logic
+- `src/inference/` — hybrid model client, offscreen host, service-worker bridge
 - `src/diagnostics/` — manual verification page
 - `src/background/` — service worker + messaging
-- `src/content/` — content script stub
-- `src/popup/` — popup UI stub
+- `src/content/` — content script
+- `src/popup/` — popup UI
 - `SPEC.md` — plan, rules, build order
 
 ## License
