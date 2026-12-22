@@ -27,6 +27,18 @@ cd pii-airlock
 npm install
 ```
 
+## Scripts
+
+| Command        | Purpose                          |
+|----------------|----------------------------------|
+| `npm run dev`  | Vite dev build with CRX HMR      |
+| `npm run build`| Production extension to `dist/`  |
+| `npm test`     | Vitest unit tests                |
+| `npm run test:precision-recall` | Regex layer metrics on `tests/data/labeled-prompts.json` (draft labels) |
+| `npm run test:e2e` | Playwright e2e (requires `npm run build` first) |
+| `npm run lint` | ESLint                           |
+
+## Firebase AI Logic (hybrid inference)
 ### Firebase config (extension hybrid inference)
 
 Config is injected at build time and never committed. Copy `.env.example` to `.env.local`, fill in

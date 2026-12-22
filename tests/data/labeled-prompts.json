@@ -1,0 +1,194 @@
+{
+  "labelStatus": "draft",
+  "description": "DRAFT labels — user should verify each expected span before trusting precision/recall in CI.",
+  "prompts": [
+    {
+      "id": "clean-1",
+      "text": "Explain when Gemini Nano on-device inference is preferable to cloud fallback for a Chrome extension.",
+      "expected": []
+    },
+    {
+      "id": "clean-2",
+      "text": "Rewrite this paragraph in plain language without adding personal data.",
+      "expected": []
+    },
+    {
+      "id": "ssn-1",
+      "text": "Please store employee SSN 123-45-6789 in the ticket description.",
+      "expected": [{ "type": "ssn", "text": "123-45-6789" }]
+    },
+    {
+      "id": "ssn-2",
+      "text": "Backup identifier 234567890 was mentioned in the HR memo.",
+      "expected": [{ "type": "ssn", "text": "234567890" }]
+    },
+    {
+      "id": "ssn-invalid-area",
+      "text": "Do not match invalid SSN 666-12-3456 in this prompt.",
+      "expected": []
+    },
+    {
+      "id": "email-1",
+      "text": "Reach me at ada.lovelace@example.co.uk before Friday.",
+      "expected": [{ "type": "email", "text": "ada.lovelace@example.co.uk" }]
+    },
+    {
+      "id": "email-2",
+      "text": "CC security@company.io and legal_team+alerts@corp.example.org on the thread.",
+      "expected": [
+        { "type": "email", "text": "security@company.io" },
+        { "type": "email", "text": "legal_team+alerts@corp.example.org" }
+      ]
+    },
+    {
+      "id": "email-fp-localhost",
+      "text": "The config key file@localhost should not be treated as a mailbox.",
+      "expected": []
+    },
+    {
+      "id": "card-1",
+      "text": "Charge card 4532 0151 1283 0366 for the annual plan.",
+      "expected": [{ "type": "credit_card", "text": "4532 0151 1283 0366" }]
+    },
+    {
+      "id": "card-invalid-luhn",
+      "text": "Reject test PAN 4111 1111 1111 1112 because Luhn fails.",
+      "expected": []
+    },
+    {
+      "id": "phone-1",
+      "text": "Call (415) 555-2671 if the vault migration fails overnight.",
+      "expected": [{ "type": "phone", "text": "(415) 555-2671" }]
+    },
+    {
+      "id": "phone-2",
+      "text": "My mobile is +1 312-555-0199 and my desk line is 312.555.0198.",
+      "expected": [
+        { "type": "phone", "text": "+1 312-555-0199" },
+        { "type": "phone", "text": "312.555.0198" }
+      ],
+      "notes": "Verify phone span boundaries on the second number — draft."
+    },
+    {
+      "id": "api-openai",
+      "text": "The leaked env var is OPENAI_API_KEY=sk-aaaaaaaaaaaaaaaaaaaaaaaa.",
+      "expected": [{ "type": "api_key", "text": "sk-aaaaaaaaaaaaaaaaaaaaaaaa" }]
+    },
+    {
+      "id": "api-aws",
+      "text": "Rotate AWS key AKIAIOSFODNN7EXAMPLE immediately.",
+      "expected": [{ "type": "api_key", "text": "AKIAIOSFODNN7EXAMPLE" }]
+    },
+    {
+      "id": "iban-1",
+      "text": "Wire to DE89 3704 0044 0532 0130 00 with reference Q4 refund.",
+      "expected": [{ "type": "iban", "text": "DE89 3704 0044 0532 0130 00" }]
+    },
+    {
+      "id": "iban-invalid",
+      "text": "Ignore malformed IBAN DE00 0000 0000 0000 0000 00 in this sample.",
+      "expected": []
+    },
+    {
+      "id": "mixed-1",
+      "text": "Patient Ada (123-45-6789) prefers email ada.lovelace@example.co.uk for lab results.",
+      "expected": [
+        { "type": "ssn", "text": "123-45-6789" },
+        { "type": "email", "text": "ada.lovelace@example.co.uk" }
+      ]
+    },
+    {
+      "id": "mixed-2",
+      "text": "Pay 4532 0151 1283 0366 then confirm at security@company.io or +1 312-555-0199.",
+      "expected": [
+        { "type": "credit_card", "text": "4532 0151 1283 0366" },
+        { "type": "email", "text": "security@company.io" },
+        { "type": "phone", "text": "+1 312-555-0199" }
+      ]
+    },
+    {
+      "id": "code-snippet",
+      "text": "const token = \"sk-bbbbbbbbbbbbbbbbbbbbbbbb\"; // demo only",
+      "expected": [{ "type": "api_key", "text": "sk-bbbbbbbbbbbbbbbbbbbbbbbb" }]
+    },
+    {
+      "id": "markdown-table",
+      "text": "| field | value |\n| ssn | 321-54-6789 |\n| email | ops@example.com |",
+      "expected": [
+        { "type": "ssn", "text": "321-54-6789" },
+        { "type": "email", "text": "ops@example.com" }
+      ]
+    },
+    {
+      "id": "json-blob",
+      "text": "{\"contact\":\"pat@example.net\",\"iban\":\"DE89 3704 0044 0532 0130 00\"}",
+      "expected": [
+        { "type": "email", "text": "pat@example.net" },
+        { "type": "iban", "text": "DE89 3704 0044 0532 0130 00" }
+      ]
+    },
+    {
+      "id": "ssn-near-date",
+      "text": "On 2026-01-15 we recorded SSN 111-22-3333 in the intake form.",
+      "expected": [{ "type": "ssn", "text": "111-22-3333" }],
+      "notes": "Confirm 2026-01-15 is not partially matched — draft."
+    },
+    {
+      "id": "url-not-email",
+      "text": "See https://example.com/path?user=ada — no email in this prompt.",
+      "expected": []
+    },
+    {
+      "id": "uuid-not-api",
+      "text": "Request id 550e8400-e29b-41d4-a716-446655440000 should stay non-secret.",
+      "expected": []
+    },
+    {
+      "id": "order-number",
+      "text": "Shipment tracking 1Z999AA10123456784 is not a phone number.",
+      "expected": []
+    },
+    {
+      "id": "multi-line-memo",
+      "text": "Memo:\n- SSN: 987-65-4321\n- Card: 4532 0151 1283 0366\nThanks.",
+      "expected": [
+        { "type": "ssn", "text": "987-65-4321" },
+        { "type": "credit_card", "text": "4532 0151 1283 0366" }
+      ]
+    },
+    {
+      "id": "support-ticket",
+      "text": "Customer called from (415) 555-2671 about card ending 0366; full PAN 4532 0151 1283 0366 on file.",
+      "expected": [
+        { "type": "phone", "text": "(415) 555-2671" },
+        { "type": "credit_card", "text": "4532 0151 1283 0366" }
+      ],
+      "notes": "Draft — '0366' alone should not count as credit_card."
+    },
+    {
+      "id": "iban-spaces",
+      "text": "SEPA beneficiary: DE89370400440532013000 (same as DE89 3704 0044 0532 0130 00).",
+      "expected": [
+        { "type": "iban", "text": "DE89370400440532013000" },
+        { "type": "iban", "text": "DE89 3704 0044 0532 0130 00" }
+      ],
+      "notes": "Verify detector finds both formatted variants — draft."
+    },
+    {
+      "id": "ssn-word-boundary",
+      "text": "The token abc123-45-6789def should not include extra letters in the span.",
+      "expected": [],
+      "notes": "Draft negative — regex might still partial-match; user verify."
+    },
+    {
+      "id": "clean-instruction",
+      "text": "List three ways to keep placeholder mappings in memory only for this browsing session.",
+      "expected": []
+    },
+    {
+      "id": "nested-quotes",
+      "text": "She said \"email me at ada.lovelace@example.co.uk\" during standup.",
+      "expected": [{ "type": "email", "text": "ada.lovelace@example.co.uk" }]
+    }
+  ]
+}
