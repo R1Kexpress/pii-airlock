@@ -26,9 +26,13 @@ Code contracts referenced here already exist in this PR:
    round trip and the worker stays stateless per request.
 3. **Regex always runs; the model is best-effort and time-boxed.** A slow or failed model degrades
    to regex-only with a visible notice. It never blocks the send.
-4. **Turn = vault lifetime.** One user send creates one vault; it is cleared when the response
-   stream ends (or on any failure / navigation). See the open question on multi-turn context in
-   section 9.
+4. **Conversation = vault lifetime.** (Decision O1, resolved: this was "turn = vault lifetime"
+   until signed-in Gemini showed the cost.) One vault per conversation, in the content script's
+   memory only. It survives the end of a turn so that a site re-rendering a finished answer from
+   its own state (placeholders again, often in inline code) is restored again. It is cleared on
+   conversation navigation, `pagehide`, the master toggle / kill switch turning Airlock off, and
+   by the size and lifetime caps in section 5. See "Vault lifetime" in section 5 and the
+   privacy trade in section 6.
 
 ## 2. Flow
 
@@ -57,7 +61,8 @@ User presses Send / Enter
 [CS] (spans > 0) preview overlay: allow/deny per span     (phase: previewing)
   |     result: keep[] = keepFromDecisions(...)  (or "send original" / cancel)
   v
-[CS] vault = new PlaceholderVault(); applyProtection(text, spans, vault, keep)   (rewriting)
+[CS] session.beginTurn(); applyProtection(text, spans, session.vault, keep)   (rewriting)
+     (one vault per conversation: numbering continues, a repeated value reuses its token)
 [CS] re-read input; if it differs from the captured text -> abort, restart (input-changed)
 [CS] write protected text into the input (strategies in section 5), verify by read-back
 [CS] RECORD_LEDGER (existing message, counts only)
@@ -67,7 +72,8 @@ User presses Send / Enter
 [CS] MutationObserver on assistant message elements        (streaming)
 [CS] on each batch: restoreSnapshot(text node) using the vault
 [CS] stream end (indicator gone + DOM idle, or hard cap)   (finalizing)
-[CS] final sweep -> vault.clear() -> disconnect observer   (done)
+[CS] final sweep -> turn done (done); the observer keeps restoring re-rendered answers
+     until the vault is cleared (navigation / unload / toggle off / caps)
 ```
 
 CS = content script, SW = service worker. The only things that cross CS->SW are the prompt text
@@ -120,10 +126,12 @@ not check without the user seeing that.**
 | Preview cancelled | Restore focus to the input, no send. Not an error. |
 | User edits the input after capture (during detect or preview) | Re-read before writing; mismatch -> `input-changed`, discard the result, restart the pipeline once with the new text. |
 | Input write cannot be verified (`input-write-failed`) | The original text is still in the box. Do NOT send it silently. Show "couldn't protect this prompt" with "Send unprotected" / "Cancel". |
-| Send cannot be re-triggered (`send-failed`) | Protected text is in the input; tell the user to press send. Clear the vault only if the turn is abandoned; if they send manually the capture-phase listener intercepts it again and runs the pipeline on the already-protected text (idempotent: placeholders are not PII). |
+| Send cannot be re-triggered (`send-failed`) | Protected text is in the input; tell the user to press send. Forget this turn's new mappings (not earlier turns') only if the turn is abandoned; if they send manually the capture-phase listener intercepts it again and runs the pipeline on the already-protected text (idempotent: placeholders are not PII). |
 | Placeholder missing/unknown in the response | Left as the literal token. |
-| Response never ends / indicator never disappears | Hard cap (default 120 s, TODO tune) then finalize and clear the vault. |
-| Page navigates / tab closes / `pagehide` mid-turn | Vault cleared, observer disconnected. |
+| Response never ends / indicator never disappears | Hard cap (default 120 s, TODO tune) then the turn is finalized. The vault stays; the observer keeps watching. |
+| Site re-renders a finished answer (fresh nodes, placeholders, inline code) | The observer is still attached and restores it again. |
+| User opens another conversation / tab closes / `pagehide` / Airlock switched off | Vault cleared, observer disconnected, any in-flight turn aborted (switch-off lets a send of the original finish). |
+| Vault idle for 60 min, or 4 h old, or over 500 mappings / 100 000 characters | Idle and age: all values forgotten (numbering counters are kept, they hold no values). Size: oldest mappings forgotten first. |
 | Second send while a turn is in flight | Swallowed (guard flag); UI says a send is already being protected. |
 | Service worker restarted mid-request | Request fails with `sw-unreachable`; treated as above. No state to lose in the SW. |
 
@@ -207,9 +215,42 @@ for the user (section 9).
   cannot guarantee (the DOM is not the stream). A MAIN-world fetch/stream hook would expose
   chunks but is a much larger, riskier change; out of scope for v1.
 - End of turn: streaming indicator selector gone **and** no relevant mutations for ~1.5 s
-  (TODO(tune)), or hard cap. Then a final sweep, `vault.clear()`, disconnect.
-- Known limitation: after the vault is cleared, any re-render of an old response shows raw
-  placeholders again.
+  (TODO(tune)), or hard cap. Then a final sweep and the turn ends (notice, phase `done`). **The
+  observer is not disconnected**: it keeps watching with no idle or hard-cap timers (mutations
+  plus a 1 s rescan for shadow roots) and re-applies the same idempotent restore to every
+  assistant message the conversation vault may restore, including text inside `code` elements
+  and nodes created by a replaced container, until the vault is cleared or the page goes away.
+  Signed-in Gemini re-renders a finished answer from its own state some time after the stream
+  ends; the turn-scoped observer of the first version had already stopped and the vault was
+  already cleared, so the answer reverted to placeholders.
+- Which messages may be restored: every assistant message except those that were already on the
+  page, with content unchanged, when the vault was first used. A hash of each such message is
+  taken then (no text kept); a message that still hashes to one of them, even in a fresh node, is
+  skipped. Reason: a re-opened old chat carries placeholders from an earlier page load whose
+  numbering this vault does not share, and restoring them could put the wrong value behind
+  `[EMAIL_1]`. User messages are never restored (they show what was sent).
+
+### Vault lifetime (decision O1, resolved)
+
+- One `PlaceholderVault` per conversation (`conversation-session.ts`), shared by all turns.
+  **Numbering continues** across turns (the second distinct email is `[EMAIL_2]`, never a second
+  `[EMAIL_1]`), and **a value that comes back in a later prompt reuses its token**
+  (`PlaceholderVault.getOrCreate` already de-duplicates by type and value), so the model's
+  context stays consistent and an old `[EMAIL_1]` in a later answer is restored too.
+- A turn that never sent its protected prompt (write failed, edited, cancelled) forgets only the
+  mappings it added. Forgotten numbers are not reissued.
+- Cleared on: navigation to another conversation, `pagehide`, Airlock switched off (settings
+  `enabled: false`, which is also what the remote kill switch writes), and the caps below.
+- Conversation identity is the URL path. A new chat gaining its id after the first send
+  (`/app` -> `/app/abc`) is the same conversation; any other path change is not. Limitation: a
+  user who is on a new-chat page whose URL has not yet gained an id and opens an old chat is
+  treated as the same conversation; the history guard above still protects old messages that were
+  already on the page.
+- Caps (defaults in `DEFAULT_SESSION_LIMITS`, TODO(tune)): 500 mappings, 100 000 characters of
+  original values (oldest forgotten first, checked when a turn begins), forgotten after 60 minutes
+  without a send, and in any case 4 hours after first use. Expiry waits for a turn in flight.
+  When values expire the counters are kept, so numbering still does not repeat within a page
+  load; answers re-rendered after that show placeholders (the safe direction).
 
 ## 6. Privacy rules (binding for both workers)
 
@@ -219,9 +260,11 @@ for the user (section 9).
 2. **Never log** prompt text or values: no `console.*` of text, spans' text, vault contents, DOM
    snippets or caught errors that might embed them. Report static error codes only
    (`src/protocol/errors.ts`). Never build an error message from page data.
-3. **Vault is memory only**, per turn, owned by the content script, cleared at turn end, on
-   failure, on `pagehide`, and never exposed to page scripts: no `window.postMessage`, no
-   custom DOM events, no globals, no data attributes, no MAIN-world access.
+3. **Vault is memory only**, per conversation, owned by the content script, cleared on
+   conversation navigation, on `pagehide`, when Airlock is switched off, and by its caps (section
+   5), never exposed to page scripts: no `window.postMessage`, no custom DOM events, no globals,
+   no data attributes, no MAIN-world access. A turn that fails before its protected prompt is
+   sent forgets the mappings it added.
 4. The service worker holds no vault and keeps no per-request state after responding. The
    request text must not be stored in module-level variables, caches, or the run report
    (`InferenceRunReport` is already prompt-free; keep it that way).
@@ -231,6 +274,12 @@ for the user (section 9).
 
 ### Honest limits (privacy-claim wording, for the user to decide)
 
+- **The vault now lives for the conversation, not the turn.** Restored values therefore stay in
+  the page DOM, and the mappings stay in the extension's memory, for as long as the conversation
+  is open (bounded by the 60-minute idle / 4-hour caps), instead of until the answer finished.
+  They are never written to storage or logged, and are dropped on navigation, tab close / reload,
+  and when Airlock is switched off (popup toggle or remote kill switch). A user who wants values
+  gone sooner can switch Airlock off or open another chat.
 - Airlock acts on **send**. While the user types, the site's own scripts can already read the
   input (drafts, suggestions, keystroke handlers). Airlock cannot prevent that.
 - After rehydration, the original values exist in the page DOM and are readable by the site's
@@ -290,7 +339,9 @@ Owns (create/edit):
   the PING for the popup's connection status), plus suggested modules:
   `intercept.ts` (capture-phase click/Enter, bypass flag, in-flight guard),
   `input-adapter.ts` (read/write strategies from config, read-back verification),
-  `send-trigger.ts`, `turn-controller.ts` (state machine over `TURN_PHASES`, owns the vault,
+  `send-trigger.ts`, `conversation-session.ts` (the per-conversation vault, caps and lifetime),
+  `message-epoch.ts` (which messages may be restored), `conversation-watch.ts` (navigation and
+  settings signals), `turn-controller.ts` (state machine over `TURN_PHASES`, borrows the vault,
   calls `buildProtectRequest` / `chrome.runtime.sendMessage` with `contentHardTimeoutMs`, local
   regex fallback, `applyProtection`, `RECORD_LEDGER`), `response-observer.ts` (section 5),
   `overlay.ts` / badge + notices (closed shadow root, consumes `AirlockStatusEvent` via
@@ -347,11 +398,12 @@ persist or log text.
 
 ### Open decisions for the user
 
-- O1. **Vault scope across turns.** Spec says per turn. Consequence: if later answers refer to
-  an earlier `[EMAIL_1]`, they are not restored, and numbering restarts every turn so `[EMAIL_1]`
-  in turn 2 can mean a different value than in turn 1 inside the model's context. Alternative:
-  per-conversation (cleared on navigation / new chat / tab close), still memory-only. Recommended
-  to decide before the demo.
+- O1. **Vault scope across turns. RESOLVED: per conversation.** Per turn (the spec's reading)
+  failed on signed-in Gemini: the finished answer is re-rendered after the turn and reverted to
+  placeholders, later answers could not be restored, and numbering restarted so `[EMAIL_1]` could
+  mean different values inside the model's context. Now: one memory-only vault per conversation,
+  cleared on navigation / unload / toggle off / caps; numbering continues; repeated values reuse
+  their token. See decision 4, "Vault lifetime" in section 5 and the privacy limit in section 6.
 - O2. Total detection failure: ask ("Send unprotected / Cancel", recommended) vs fail-open with a
   notice vs fail-closed.
 - O3. Preview policy. v1: show preview only when spans exist. A user setting

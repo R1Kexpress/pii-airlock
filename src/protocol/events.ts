@@ -8,7 +8,7 @@
 import type { PiiType } from '../detection/types';
 import type { AirlockErrorCode } from './errors';
 
-/** One user send = one turn = one vault lifetime. */
+/** One user send = one turn. The vault belongs to the conversation, not the turn. */
 export const TURN_PHASES = [
   'idle',
   /** Send intercepted; input text read; sends are swallowed until the turn ends. */
@@ -23,7 +23,7 @@ export const TURN_PHASES = [
   'awaiting-response',
   /** Observing the response DOM and rehydrating. */
   'streaming',
-  /** Stream ended; final sweep running; then the vault is cleared. */
+  /** Stream ended; final sweep running. The observer keeps restoring re-rendered answers. */
   'finalizing',
   'done',
   'failed',
@@ -47,7 +47,7 @@ export function canTransition(from: TurnPhase, to: TurnPhase): boolean {
   return TRANSITIONS[from].includes(to);
 }
 
-/** Phases in which the vault may hold mappings and must be cleared on exit. */
+/** Phases in which this turn has put mappings in the vault (forgotten if the prompt is not sent). */
 export function holdsVault(phase: TurnPhase): boolean {
   return (
     phase === 'rewriting' ||
