@@ -3,6 +3,8 @@ dist/
 .playwright-extension-profile/
 playwright-report/
 test-results/
+site/dist/
+pii-airlock-v*.zip
 *.log
 .DS_Store
 .env
