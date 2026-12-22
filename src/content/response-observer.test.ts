@@ -108,11 +108,11 @@ describe('response observer', () => {
 
     await tick(120);
     expect(onEnd).toHaveBeenCalledWith({ tokensRestored: expect.any(Number), reason: 'idle' });
-    expect(onEnd.mock.calls[0][0].tokensRestored).toBeGreaterThanOrEqual(1);
+    expect(onEnd.mock.calls[0][0].tokensRestored).toBe(1);
   });
 
-  it('survives a site that replaces the node text with the full snapshot every chunk', async () => {
-    const { observer, chat, ssn } = setup();
+  it('survives a site that replaces the node text with the full snapshot every chunk and counts distinct tokens', async () => {
+    const { observer, chat, ssn, onEnd } = setup();
     observer.start();
     const resp = document.createElement('model-response');
     const p = document.createElement('p');
@@ -123,7 +123,8 @@ describe('response observer', () => {
       await tick(5);
     }
     expect(p.textContent).toBe(`Ref ${SSN} ok`);
-    observer.dispose();
+    observer.stop();
+    expect(onEnd).toHaveBeenCalledWith({ tokensRestored: 1, reason: 'stopped' });
   });
 
   it('restores tokens split across inline markup in the final sweep', async () => {

@@ -11,6 +11,7 @@
  */
 
 import { restoreSnapshot } from '../protocol/protect';
+import { findPlaceholderTokens } from '../vault/placeholder';
 import type { SiteConfig } from '../sites/config';
 import type { PlaceholderVault } from '../vault/vault';
 import { closestMatchesAny, findAllDeep, findFirstDeep } from './dom-utils';
@@ -54,7 +55,11 @@ function blockOf(node: Text): Node {
  * Restores every token the vault knows inside `root`. Returns the number of tokens restored.
  * Exported for tests and for the final sweep.
  */
-export function restoreInSubtree(root: Node, vault: PlaceholderVault): number {
+export function restoreInSubtree(
+  root: Node,
+  vault: PlaceholderVault,
+  restoredTokens: Set<string> = new Set(),
+): number {
   const nodes: Text[] = [];
   if (root.nodeType === Node.TEXT_NODE) nodes.push(root as Text);
   else collectTextNodes(root, nodes);
@@ -66,6 +71,9 @@ export function restoreInSubtree(root: Node, vault: PlaceholderVault): number {
     if (!before.includes('[')) {
       remaining.push(node);
       continue;
+    }
+    for (const token of findPlaceholderTokens(before)) {
+      if (vault.lookup(token) !== undefined) restoredTokens.add(token);
     }
     const result = restoreSnapshot(before, vault);
     if (result.text !== before) node.data = result.text;
@@ -83,12 +91,12 @@ export function restoreInSubtree(root: Node, vault: PlaceholderVault): number {
   }
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    restored += restoreAcrossNodes(group, vault);
+    restored += restoreAcrossNodes(group, vault, restoredTokens);
   }
   return restored;
 }
 
-function restoreAcrossNodes(group: Text[], vault: PlaceholderVault): number {
+function restoreAcrossNodes(group: Text[], vault: PlaceholderVault, restoredTokens: Set<string>): number {
   const starts: number[] = [];
   let joined = '';
   for (const node of group) {
@@ -102,7 +110,9 @@ function restoreAcrossNodes(group: Text[], vault: PlaceholderVault): number {
   let m: RegExpExecArray | null;
   while ((m = TOKEN_RE.exec(joined)) !== null) {
     const value = vault.lookup(m[0]);
-    if (value !== undefined) hits.push({ start: m.index, end: m.index + m[0].length, value });
+    if (value !== undefined) {
+      hits.push({ start: m.index, end: m.index + m[0].length, value });
+    }
   }
 
   const nodeIndexAt = (offset: number): number => {
@@ -119,6 +129,7 @@ function restoreAcrossNodes(group: Text[], vault: PlaceholderVault): number {
     const first = nodeIndexAt(start);
     const last = nodeIndexAt(end - 1);
     if (first === last) continue;
+    restoredTokens.add(joined.slice(start, end));
     const firstNode = group[first];
     const lastNode = group[last];
     const startOff = start - starts[first];
@@ -197,7 +208,7 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
   let started = false;
   let ended = false;
   let responded = false;
-  let tokensRestored = 0;
+  const restoredTokens = new Set<string>();
 
   // A message element that existed at start belongs to an earlier turn, unless the site reuses
   // it for this answer, which shows as its content changing while the turn is running.
@@ -230,7 +241,7 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
   };
 
   const sweep = (elements: readonly Element[]): void => {
-    for (const el of elements) tokensRestored += restoreInSubtree(el, vault);
+    for (const el of elements) restoreInSubtree(el, vault, restoredTokens);
   };
 
   const armIdle = (): void => {
@@ -282,7 +293,7 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
     if (ended) return;
     if (started) sweep(currentMessages());
     teardown();
-    callbacks.onEnd({ tokensRestored, reason });
+    callbacks.onEnd({ tokensRestored: restoredTokens.size, reason });
   };
 
   const teardown = (): void => {
