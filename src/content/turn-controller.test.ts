@@ -8,6 +8,8 @@ import {
   type ProtectPromptSuccess,
 } from '../protocol/messages';
 import { GEMINI_SITE } from '../sites/config';
+import { createConversationSession } from './conversation-session';
+import type { MessageEpoch } from './message-epoch';
 import type { PlaceholderVault } from '../vault/vault';
 import type { ResponseObserver, ResponseObserverCallbacks } from './response-observer';
 import type { SendTriggerResult } from './send-trigger';
@@ -162,7 +164,7 @@ afterEach(() => {
 });
 
 describe('protected send', () => {
-  it('detects, previews, rewrites with verified write, sends, restores, then clears the vault', async () => {
+  it('detects, previews, rewrites with verified write, sends, restores, then keeps the conversation vault', async () => {
     const h = setup();
     expect(h.controller.onSendIntent()).toBe('swallow');
     await settle(h);
@@ -185,9 +187,14 @@ describe('protected send', () => {
     h.observer.callbacks!.onEnd({ tokensRestored: 2, reason: 'idle' });
     expect(phases(h).slice(-4)).toEqual(['streaming', 'finalizing', 'done', 'idle']);
     expect(h.events).toContainEqual(expect.objectContaining({ kind: 'restored', tokensRestored: 2 }));
+    expect(h.events).not.toContainEqual(expect.objectContaining({ kind: 'vault-cleared' }));
+    expect(h.vault?.lookup('[SSN_1]')).toBe(SSN);
+    expect(h.controller.busy).toBe(false);
+    expect(h.observer.disposed).toBe(false);
+
+    h.controller.abort();
     expect(h.events).toContainEqual(expect.objectContaining({ kind: 'vault-cleared' }));
     expect(h.vault?.lookup('[SSN_1]')).toBeUndefined();
-    expect(h.controller.busy).toBe(false);
     expect(h.observer.disposed).toBe(true);
   });
 
@@ -603,5 +610,162 @@ describe('concurrency and teardown', () => {
     expect(h.ui.previews).toBe(0);
     expect(h.sends).toBe(1);
     expect(kinds(h)).toContain('bypassed');
+  });
+});
+
+describe('conversation vault across turns', () => {
+  const OTHER = 'bob@example.test';
+
+  function multi() {
+    const session = createConversationSession({ site: GEMINI_SITE });
+    const observers: (ResponseObserver & { callbacks: ResponseObserverCallbacks; disposed: boolean; epoch?: MessageEpoch })[] = [];
+    const vaults: PlaceholderVault[] = [];
+    const h = setup({
+      session,
+      createObserver: (vault, callbacks, epoch) => {
+        const o = {
+          callbacks,
+          epoch,
+          disposed: false,
+          start: () => undefined,
+          hasResponse: () => false,
+          isStreaming: () => false,
+          stop: () => undefined,
+          dispose() {
+            o.disposed = true;
+          },
+        };
+        vaults.push(vault);
+        observers.push(o);
+        return o;
+      },
+    });
+    const finishTurn = async (): Promise<void> => {
+      observers.at(-1)!.callbacks.onFirstResponse?.();
+      observers.at(-1)!.callbacks.onEnd({ tokensRestored: 1, reason: 'idle' });
+      await settle(h);
+    };
+    return { h, session, observers, vaults, finishTurn };
+  }
+
+  it('keeps the vault after the turn ends and hands the live observer over to the next turn', async () => {
+    const { h, session, observers, vaults, finishTurn } = multi();
+    h.controller.onSendIntent();
+    await settle(h);
+    await finishTurn();
+    expect(session.vault.lookup('[SSN_1]')).toBe(SSN);
+    expect(observers[0].disposed).toBe(false);
+    expect(observers[0].epoch).toBeDefined();
+
+    h.input.text = `Also cc ${OTHER} and ${EMAIL}`;
+    h.controller.onSendIntent();
+    await settle(h);
+
+    expect(observers[0].disposed).toBe(true);
+    expect(observers).toHaveLength(2);
+    expect(vaults[1]).toBe(vaults[0]);
+    expect(observers[1].epoch).toBe(observers[0].epoch);
+    expect(h.input.writes.at(-1)).toBe('Also cc [EMAIL_2] and [EMAIL_1]');
+    expect(session.vault.lookup('[EMAIL_1]')).toBe(EMAIL);
+    expect(session.vault.lookup('[EMAIL_2]')).toBe(OTHER);
+    expect(session.vault.lookup('[SSN_1]')).toBe(SSN);
+  });
+
+  it('does not clear the vault or emit vault-cleared when a turn ends', async () => {
+    const { h, finishTurn } = multi();
+    h.controller.onSendIntent();
+    await settle(h);
+    await finishTurn();
+    expect(h.events.some((e) => e.kind === 'vault-cleared')).toBe(false);
+  });
+
+  it('a failed write in a later turn forgets only that turn and keeps earlier mappings', async () => {
+    const { h, session, finishTurn } = multi();
+    h.controller.onSendIntent();
+    await settle(h);
+    await finishTurn();
+
+    h.input.text = `Contact ${OTHER}`;
+    h.input.writeOk = false;
+    h.input.restoreOk = true;
+    h.controller.onSendIntent();
+    await settle(h);
+    expect(h.ui.asked).toHaveLength(1);
+    expect(session.vault.lookup('[EMAIL_2]')).toBeUndefined();
+    expect(session.vault.lookup('[EMAIL_1]')).toBe(EMAIL);
+  });
+
+  it('conversation navigation clears the vault and stops restoring', async () => {
+    const { h, session, observers, finishTurn } = multi();
+    h.controller.onSendIntent();
+    await settle(h);
+    await finishTurn();
+
+    session.clear('navigation');
+    expect(observers[0].disposed).toBe(true);
+    expect(session.vault.size).toBe(0);
+    expect(h.events).toContainEqual(expect.objectContaining({ kind: 'vault-cleared' }));
+    expect(h.controller.busy).toBe(false);
+  });
+
+  it('navigation mid-turn aborts the turn and clears its vault', async () => {
+    const { h, session, observers } = multi();
+    h.controller.onSendIntent();
+    await settle(h);
+    expect(h.controller.busy).toBe(true);
+
+    session.clear('navigation');
+    expect(observers[0].disposed).toBe(true);
+    expect(session.vault.size).toBe(0);
+    expect(h.controller.busy).toBe(false);
+    expect(h.controller.phase).toBe('idle');
+  });
+
+  it('turning Airlock off clears the vault without cancelling a turn that is sending the original', async () => {
+    const { h, session, observers, finishTurn } = multi();
+    h.controller.onSendIntent();
+    await settle(h);
+    await finishTurn();
+
+    h.deps.sendProtect = async (request) => success(request, { outcome: 'disabled', spans: [] });
+    h.controller = createTurnController(h.deps);
+    h.input.text = `Mail ${OTHER}`;
+    h.controller.onSendIntent();
+    await settle(h);
+    expect(session.vault.size).toBe(0);
+    expect(observers[0].disposed).toBe(true);
+    expect(h.sends).toBe(2);
+    expect(h.events).toContainEqual(expect.objectContaining({ kind: 'bypassed', reason: 'disabled' }));
+  });
+
+  it('expiry clears the vault but does not cancel a prompt that is still being previewed', async () => {
+    const { h, session, observers, finishTurn } = multi();
+    h.controller.onSendIntent();
+    await settle(h);
+    await finishTurn();
+
+    let resolvePreview: (d: PreviewDecision) => void = () => undefined;
+    h.deps.ui.preview = () => new Promise((r) => (resolvePreview = r));
+    h.input.text = `Mail ${OTHER}`;
+    h.controller.onSendIntent();
+    await settle(h);
+    expect(h.controller.phase).toBe('previewing');
+
+    session.clear('expired');
+    expect(observers[0].disposed).toBe(true);
+    expect(h.controller.phase).toBe('previewing');
+    resolvePreview({ kind: 'protect', redactByIndex: {} });
+    await settle(h);
+    expect(h.input.writes.at(-1)).toBe('Mail [EMAIL_2]');
+  });
+
+  it('abort() (page unload) clears the conversation vault', async () => {
+    const { h, session, observers, finishTurn } = multi();
+    h.controller.onSendIntent();
+    await settle(h);
+    await finishTurn();
+    h.controller.abort('unload');
+    expect(session.vault.size).toBe(0);
+    expect(observers[0].disposed).toBe(true);
   });
 });

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GEMINI_SITE, type SiteConfig } from '../sites/config';
 import { PlaceholderVault } from '../vault/vault';
+import { createMessageEpoch } from './message-epoch';
 import { createResponseObserver, restoreInSubtree } from './response-observer';
 
 const EMAIL = 'ada@example.test';
@@ -250,5 +251,211 @@ describe('response observer', () => {
     await tick(150);
     expect(resp.textContent).toBe(`x ${SSN}`);
     expect(onEnd).toHaveBeenCalled();
+  });
+});
+
+describe('restoring after the turn ended (conversation epoch)', () => {
+  const timings = { idleMs: 30, hardCapMs: 2000, throttleMs: 0, watchPollMs: 20 };
+  const live: { dispose(): void }[] = [];
+  afterEach(() => {
+    for (const o of live.splice(0)) o.dispose();
+  });
+
+  function setupEpoch(history = '') {
+    const { vault, email, ssn } = vaultWith();
+    document.body.innerHTML = `${history}<main id="chat"></main>`;
+    const epoch = createMessageEpoch(document, site);
+    const chat = document.getElementById('chat')!;
+    const onEnd = vi.fn();
+    const make = () => {
+      const observer = createResponseObserver({ site, vault, timings, epoch, callbacks: { onEnd } });
+      observer.start();
+      live.push(observer);
+      return observer;
+    };
+    const answer = (html: string): HTMLElement => {
+      const el = document.createElement('model-response');
+      el.innerHTML = html;
+      chat.append(el);
+      return el;
+    };
+    return { vault, email, ssn, epoch, chat, onEnd, make, answer };
+  }
+
+  it('re-applies restoration when the site replaces the finished answer with fresh nodes', async () => {
+    const { make, answer, onEnd, email, ssn } = setupEpoch();
+    const observer = make();
+    const first = answer(`<p>Contact ${email} (${ssn})</p>`);
+    await tick(5);
+    expect(first.textContent).toBe(`Contact ${EMAIL} (${SSN})`);
+    await tick(80);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd.mock.calls[0][0]).toMatchObject({ tokensRestored: 2, reason: 'idle' });
+
+    first.remove();
+    const rerendered = answer(`<p>Contact <code>${email}</code> (<code>${ssn}</code>)</p>`);
+    await tick(5);
+    expect(rerendered.textContent).toBe(`Contact ${EMAIL} (${SSN})`);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    observer.dispose();
+  });
+
+  it('restores a placeholder that sits inside inline code and inside a code block', async () => {
+    const { make, answer, email, ssn } = setupEpoch();
+    const observer = make();
+    await tick(80);
+    const el = answer(`<p>Use <code class="inline-code">${email}</code></p><pre><code>id = "${ssn}"</code></pre>`);
+    await tick(5);
+    expect(el.querySelector('p code')!.textContent).toBe(EMAIL);
+    expect(el.querySelector('pre code')!.textContent).toBe(`id = "${SSN}"`);
+    observer.dispose();
+  });
+
+  it('restores tokens split by code markup after the turn ended', async () => {
+    const { make, answer } = setupEpoch();
+    const observer = make();
+    await tick(5);
+    answer('<p>ok</p>');
+    await tick(80);
+    const late = answer('<p>Ref <code>[SSN</code>_1]</p>');
+    await tick(5);
+    expect(late.textContent).toBe(`Ref ${SSN}`);
+    observer.dispose();
+  });
+
+  it('keeps restoring text that the site rewrites in place later (re-render of the same node)', async () => {
+    const { make, answer, email } = setupEpoch();
+    const observer = make();
+    const el = answer('<p>draft</p>');
+    await tick(80);
+    el.querySelector('p')!.textContent = `Final: ${email}`;
+    await tick(5);
+    expect(el.textContent).toBe(`Final: ${EMAIL}`);
+    observer.dispose();
+  });
+
+  it('restores answers of earlier turns of this conversation when they are re-rendered', async () => {
+    const { make, answer, vault, chat, email } = setupEpoch();
+    const turn1 = make();
+    const old = answer(`<p>Turn 1: ${email}</p>`);
+    await tick(80);
+    expect(old.textContent).toBe(`Turn 1: ${EMAIL}`);
+
+    turn1.dispose();
+    const second = vault.getOrCreate('phone', '555-0100');
+    const turn2 = make();
+    old.remove();
+    const oldAgain = answer(`<p>Turn 1: ${email}</p>`);
+    const newer = answer(`<p>Turn 2: ${second}</p>`);
+    await tick(5);
+    expect(oldAgain.textContent).toBe(`Turn 1: ${EMAIL}`);
+    expect(newer.textContent).toBe('Turn 2: 555-0100');
+    expect(chat.querySelectorAll('model-response')).toHaveLength(2);
+    turn2.dispose();
+  });
+
+  it('restores older answers while a later turn is still streaming', async () => {
+    const { make, answer, email } = setupEpoch();
+    const turn1 = make();
+    const old = answer(`<p>One ${email}</p>`);
+    await tick(80);
+    turn1.dispose();
+
+    const turn2 = make();
+    old.remove();
+    const oldAgain = answer(`<p>One ${email}</p>`);
+    const streaming = answer('<p>Two...</p>');
+    await tick(5);
+    expect(oldAgain.textContent).toBe(`One ${EMAIL}`);
+    expect(streaming.textContent).toBe('Two...');
+    turn2.dispose();
+  });
+
+  it('leaves history that was on the page before the vault was used, even when re-rendered', async () => {
+    const { make, answer, email } = setupEpoch('<model-response id="h">Old chat [EMAIL_1]</model-response>');
+    const observer = make();
+    await tick(40);
+    expect(document.getElementById('h')!.textContent).toBe('Old chat [EMAIL_1]');
+
+    document.getElementById('h')!.remove();
+    const rerenderedHistory = answer('Old chat [EMAIL_1]');
+    const fresh = answer(`New ${email}`);
+    await tick(40);
+    expect(rerenderedHistory.textContent).toBe('Old chat [EMAIL_1]');
+    expect(fresh.textContent).toBe(`New ${EMAIL}`);
+    observer.dispose();
+  });
+
+  it('never restores the user message', async () => {
+    const { make, chat, answer } = setupEpoch();
+    const observer = make();
+    answer('<p>ok</p>');
+    await tick(80);
+    const user = document.createElement('user-query');
+    user.textContent = 'sent [EMAIL_1]';
+    chat.append(user);
+    await tick(40);
+    expect(user.textContent).toBe('sent [EMAIL_1]');
+    observer.dispose();
+  });
+
+  it('stops restoring once disposed or once the vault is empty', async () => {
+    const { make, answer, vault, email } = setupEpoch();
+    const observer = make();
+    answer('<p>ok</p>');
+    await tick(80);
+
+    vault.clear();
+    const afterClear = answer(`<p>${email}</p>`);
+    await tick(40);
+    expect(afterClear.textContent).toBe(email);
+
+    observer.dispose();
+    const afterDispose = answer('<p>[SSN_1]</p>');
+    await tick(40);
+    expect(afterDispose.textContent).toBe('[SSN_1]');
+  });
+
+  it('without an epoch the observer still disconnects at turn end (previous behaviour)', async () => {
+    const { vault, email } = vaultWith();
+    document.body.innerHTML = '<main id="chat"></main>';
+    const onEnd = vi.fn();
+    const observer = createResponseObserver({ site, vault, timings, callbacks: { onEnd } });
+    observer.start();
+    const el = document.createElement('model-response');
+    el.textContent = 'x';
+    document.getElementById('chat')!.append(el);
+    await tick(80);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    const late = document.createElement('model-response');
+    late.textContent = email;
+    document.getElementById('chat')!.append(late);
+    await tick(40);
+    expect(late.textContent).toBe(email);
+  });
+
+  it('still ends a turn on the hard cap and then keeps watching', async () => {
+    const { vault, email } = vaultWith();
+    document.body.innerHTML = '<main id="chat"></main>';
+    const epoch = createMessageEpoch(document, site);
+    const onEnd = vi.fn();
+    const observer = createResponseObserver({
+      site,
+      vault,
+      epoch,
+      timings: { idleMs: 10_000, hardCapMs: 40, throttleMs: 0, watchPollMs: 20 },
+      callbacks: { onEnd },
+    });
+    observer.start();
+    const chat = document.getElementById('chat')!;
+    const el = document.createElement('model-response');
+    el.textContent = 'working';
+    chat.append(el);
+    await tick(80);
+    expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ reason: 'hard-cap' }));
+    el.textContent = `done ${email}`;
+    await tick(5);
+    expect(el.textContent).toBe(`done ${EMAIL}`);
+    observer.dispose();
   });
 });

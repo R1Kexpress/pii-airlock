@@ -15,6 +15,7 @@ import { findPlaceholderTokens } from '../vault/placeholder';
 import type { SiteConfig } from '../sites/config';
 import type { PlaceholderVault } from '../vault/vault';
 import { closestMatchesAny, findAllDeep, findFirstDeep } from './dom-utils';
+import { hashText, type MessageEpoch } from './message-epoch';
 
 const INLINE_TAGS = new Set([
   'A', 'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'CODE', 'DEL', 'DFN', 'EM', 'FONT', 'I', 'INS', 'KBD',
@@ -22,16 +23,6 @@ const INLINE_TAGS = new Set([
 ]);
 
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA']);
-
-/** FNV-1a. Used only to notice that a pre-existing element changed; the text is not kept. */
-function hashText(text: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-}
 
 const TOKEN_RE = /\[[A-Z][A-Z0-9_]*_\d+\]/g;
 
@@ -154,6 +145,8 @@ export interface ResponseObserverTimings {
    * attached to, so new roots are only discovered by rescanning. 0 or undefined disables it.
    */
   pollMs?: number;
+  /** Rescan interval once the turn has ended and the observer only keeps restoring. */
+  watchPollMs?: number;
 }
 
 export const DEFAULT_OBSERVER_TIMINGS: ResponseObserverTimings = {
@@ -161,6 +154,7 @@ export const DEFAULT_OBSERVER_TIMINGS: ResponseObserverTimings = {
   hardCapMs: 120_000,
   throttleMs: 50,
   pollMs: 250,
+  watchPollMs: 1000,
 };
 
 export type ObserverEndReason = 'idle' | 'hard-cap' | 'stopped';
@@ -178,9 +172,9 @@ export interface ResponseObserver {
   hasResponse(): boolean;
   /** True while a streaming indicator is visible. */
   isStreaming(): boolean;
-  /** Final sweep + disconnect + `onEnd`. Idempotent. */
+  /** Final sweep + `onEnd`; then disconnect, or keep watching when an epoch was given. Idempotent. */
   stop(reason?: ObserverEndReason): void;
-  /** Disconnect without sweeping or calling `onEnd` (page teardown). */
+  /** Disconnect without sweeping or calling `onEnd` (page teardown, vault cleared). */
   dispose(): void;
 }
 
@@ -190,6 +184,13 @@ export interface ResponseObserverDeps {
   root?: Document;
   timings?: ResponseObserverTimings;
   callbacks: ResponseObserverCallbacks;
+  /**
+   * When set, the observer does not disconnect at turn end: it keeps restoring every assistant
+   * message the epoch accepts (older answers too) for as long as the vault holds mappings, so a
+   * site re-rendering a finished answer from its own state does not bring placeholders back.
+   * Only `dispose()` ends it.
+   */
+  epoch?: MessageEpoch;
 }
 
 export function createResponseObserver(deps: ResponseObserverDeps): ResponseObserver {
@@ -207,6 +208,7 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   let started = false;
   let ended = false;
+  let watching = false;
   let responded = false;
   const restoredTokens = new Set<string>();
 
@@ -214,6 +216,8 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
   // it for this answer, which shows as its content changing while the turn is running.
   const isOurMessage = (el: Element): boolean => {
     if (closestMatchesAny(el, site.response.userMessageSelectors)) return false;
+    // Fresh nodes that merely re-render history from before the vault was in use are not ours.
+    if (deps.epoch && !deps.epoch.accepts(el)) return false;
     const before = baseline.get(el);
     if (before === undefined || adopted.has(el)) return true;
     if (hashText(el.textContent ?? '') === before) return false;
@@ -226,10 +230,15 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
   const indicatorVisible = (): boolean =>
     findFirstDeep(root, site.response.streamingIndicatorSelectors) !== undefined;
 
-  const ensureWatching = (): void => {
+  const epochMessages = (): Element[] => {
+    const epoch = deps.epoch;
+    return epoch ? findAllDeep(root, site.response.messageSelectors, (el) => epoch.accepts(el)) : [];
+  };
+
+  const ensureWatching = (messages: readonly Element[]): void => {
     if (!observer) return;
     const targets: Node[] = [root];
-    for (const el of currentMessages()) {
+    for (const el of messages) {
       const rootNode = el.getRootNode();
       if (rootNode !== root) targets.push(rootNode);
     }
@@ -240,8 +249,22 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
     }
   };
 
-  const sweep = (elements: readonly Element[]): void => {
-    for (const el of elements) restoreInSubtree(el, vault, restoredTokens);
+  /**
+   * Restores this turn's messages (counted for the end-of-turn notice) and, with an epoch, every
+   * other message of the conversation too. Returns the elements that were swept.
+   */
+  const sweep = (turnMessages: readonly Element[]): Element[] => {
+    for (const el of turnMessages) restoreInSubtree(el, vault, restoredTokens);
+    const others = epochMessages().filter((el) => !turnMessages.includes(el));
+    for (const el of others) restoreInSubtree(el, vault, new Set());
+    return [...turnMessages, ...others];
+  };
+
+  const watchPass = (): void => {
+    if (!watching || vault.size === 0) return;
+    const swept = sweep([]);
+    ensureWatching(swept);
+    observer?.takeRecords?.();
   };
 
   const armIdle = (): void => {
@@ -268,36 +291,58 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
       firstResponse = true;
       callbacks.onFirstResponse?.();
     }
-    sweep(messages);
-    ensureWatching();
+    const swept = sweep(messages);
+    ensureWatching(swept);
     // Our own writes queue mutation records; drop them so they neither re-trigger a pass nor count
     // as site activity. Records from the site cannot interleave inside this synchronous call.
     observer?.takeRecords?.();
     if (responded && (activity || firstResponse)) armIdle();
   };
 
+  const pass = (): void => {
+    if (ended) watchPass();
+    else process(true);
+  };
+
   const schedule = (): void => {
-    if (ended) return;
+    if (ended && !watching) return;
     if (timings.throttleMs <= 0) {
-      process(true);
+      pass();
       return;
     }
     if (throttleTimer !== undefined) return;
     throttleTimer = setTimeout(() => {
       throttleTimer = undefined;
-      process(true);
+      pass();
     }, timings.throttleMs);
   };
 
   const finish = (reason: ObserverEndReason): void => {
     if (ended) return;
     if (started) sweep(currentMessages());
-    teardown();
-    callbacks.onEnd({ tokensRestored: restoredTokens.size, reason });
+    const tokensRestored = restoredTokens.size;
+    if (deps.epoch && vault.size > 0) enterWatch();
+    else teardown();
+    callbacks.onEnd({ tokensRestored, reason });
+  };
+
+  /** The turn is over but the vault is not: keep restoring, with no idle or hard-cap timers. */
+  const enterWatch = (): void => {
+    ended = true;
+    watching = true;
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    if (capTimer !== undefined) clearTimeout(capTimer);
+    if (throttleTimer !== undefined) clearTimeout(throttleTimer);
+    if (pollTimer !== undefined) clearInterval(pollTimer);
+    idleTimer = undefined;
+    capTimer = undefined;
+    throttleTimer = undefined;
+    pollTimer = timings.watchPollMs ? setInterval(watchPass, timings.watchPollMs) : undefined;
   };
 
   const teardown = (): void => {
     ended = true;
+    watching = false;
     observer?.disconnect();
     observer = undefined;
     watchedRoots.clear();
@@ -319,7 +364,7 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
         baseline.set(el, hashText(el.textContent ?? ''));
       }
       observer = new MutationObserver(schedule);
-      ensureWatching();
+      ensureWatching([]);
       capTimer = setTimeout(() => finish('hard-cap'), timings.hardCapMs);
       if (timings.pollMs) pollTimer = setInterval(() => process(false), timings.pollMs);
       process(true);
