@@ -65,7 +65,22 @@ export function startAirlock(site: SiteConfig, options: StartOptions = {}): Airl
     }
   }
 
-  const input = createInputAdapter(site.input);
+  const rawInput = createInputAdapter(site.input);
+  const input: typeof rawInput = {
+    ...rawInput,
+    async write(text) {
+      const result = await rawInput.write(text);
+      if (options.log !== false) {
+        const matched = rawInput.resolve()?.strategyIndex;
+        console.debug(
+          '[airlock] input write',
+          result.ok ? `ok via ${result.strategy}` : `failed (${result.reason})`,
+          `input selector #${matched ?? 'none'}`,
+        );
+      }
+      return result;
+    },
+  };
   const interceptor = createInterceptor({
     site,
     input,
