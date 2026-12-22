@@ -15,6 +15,7 @@ const sendMessage = vi.fn();
 const createDocument = vi.fn(async () => undefined);
 const hasDocument = vi.fn(async () => false);
 const sessionSet = vi.fn(async () => undefined);
+const getURL = vi.fn((path: string) => `chrome-extension://ext/${path}`);
 let listener: (m: unknown, s: { id?: string; tab?: unknown }, r: (x: unknown) => void) => boolean | undefined;
 
 beforeEach(() => {
@@ -22,9 +23,11 @@ beforeEach(() => {
   createDocument.mockClear();
   hasDocument.mockReset().mockResolvedValue(false);
   sessionSet.mockClear();
+  getURL.mockClear();
   vi.stubGlobal('chrome', {
     runtime: {
       id: 'ext',
+      getURL,
       sendMessage,
       onMessage: { addListener: (fn: typeof listener) => (listener = fn) },
     },
@@ -36,6 +39,18 @@ beforeEach(() => {
   });
 });
 
+function mockHostPath() {
+  sendMessage.mockImplementation(async (message: { type?: string }) => {
+    if (message.type === InferenceMessageType.HOST_PING) {
+      return { ok: true, type: InferenceMessageType.HOST_PONG };
+    }
+    if (message.type === InferenceMessageType.HOST_DETECT) {
+      return { ok: true, spans: [], run } satisfies ModelDetectResponse;
+    }
+    return undefined;
+  });
+}
+
 async function load() {
   vi.resetModules();
   return import('./bridge');
@@ -43,7 +58,7 @@ async function load() {
 
 describe('inference bridge', () => {
   it('creates the offscreen document, forwards stored mode, and saves the run report only', async () => {
-    sendMessage.mockResolvedValue({ ok: true, spans: [], run } satisfies ModelDetectResponse);
+    mockHostPath();
     const { registerInferenceBridge } = await load();
     registerInferenceBridge();
 
@@ -54,32 +69,40 @@ describe('inference bridge', () => {
     await vi.waitFor(() => expect(respond).toHaveBeenCalled());
 
     expect(createDocument).toHaveBeenCalledWith(
-      expect.objectContaining({ url: 'src/inference/offscreen.html', reasons: ['DOM_PARSER'] }),
+      expect.objectContaining({
+        url: 'chrome-extension://ext/src/inference/offscreen.html',
+        reasons: ['DOM_PARSER'],
+      }),
     );
-    expect(sendMessage).toHaveBeenCalledWith({
-      target: INFERENCE_HOST_TARGET,
-      type: InferenceMessageType.HOST_DETECT,
-      text: 'hello',
-      mode: 'only-in-cloud',
-    });
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: INFERENCE_HOST_TARGET,
+        type: InferenceMessageType.HOST_DETECT,
+        text: 'hello',
+        mode: 'only-in-cloud',
+      }),
+    );
     expect(sessionSet).toHaveBeenCalledWith({ lastInferenceRun: run });
     expect(sessionSet).toHaveBeenCalledWith({ airlock_inference_mode: 'on-device' });
     expect(JSON.stringify(sessionSet.mock.calls)).not.toContain('hello');
   });
 
   it('prefers an explicit mode override over the stored setting', async () => {
-    sendMessage.mockResolvedValue({ ok: true, spans: [], run });
+    mockHostPath();
     const { registerInferenceBridge } = await load();
     registerInferenceBridge();
     const respond = vi.fn();
     listener({ type: InferenceMessageType.MODEL_DETECT, text: 't', mode: 'only-on-device' }, { id: 'ext' }, respond);
     await vi.waitFor(() => expect(respond).toHaveBeenCalled());
-    expect(sendMessage.mock.calls[0][0].mode).toBe('only-on-device');
+    const detectCall = sendMessage.mock.calls.find(
+      (c) => (c[0] as { type?: string }).type === InferenceMessageType.HOST_DETECT,
+    );
+    expect(detectCall?.[0]).toMatchObject({ mode: 'only-on-device' });
   });
 
   it('skips creating the document when one exists', async () => {
     hasDocument.mockResolvedValue(true);
-    sendMessage.mockResolvedValue({ ok: true, spans: [], run });
+    mockHostPath();
     const { registerInferenceBridge } = await load();
     registerInferenceBridge();
     const respond = vi.fn();
@@ -88,15 +111,17 @@ describe('inference bridge', () => {
     expect(createDocument).not.toHaveBeenCalled();
   });
 
-  it('reports host-unreachable with a static code when messaging fails', async () => {
-    sendMessage.mockRejectedValue(new Error('Could not establish connection with text t'));
+  it('reports host-listener-timeout when ping never succeeds', async () => {
+    vi.useFakeTimers();
+    sendMessage.mockResolvedValue(undefined);
     const { registerInferenceBridge } = await load();
     registerInferenceBridge();
     const respond = vi.fn();
     listener({ type: InferenceMessageType.MODEL_DETECT, text: 't' }, { id: 'ext' }, respond);
+    await vi.advanceTimersByTimeAsync(20_000);
     await vi.waitFor(() => expect(respond).toHaveBeenCalled());
-    expect(respond).toHaveBeenCalledWith({ ok: false, errorCode: 'host-unreachable' });
-    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(respond).toHaveBeenCalledWith({ ok: false, errorCode: 'host-listener-timeout' });
+    vi.useRealTimers();
   });
 
   it('ignores other extensions and unrelated messages', async () => {

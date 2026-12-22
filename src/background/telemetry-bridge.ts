@@ -1,7 +1,7 @@
 import type { DetectionSpan } from '../detection/types';
 import type { RunSource } from '../inference/modes';
 import { PII_TYPES, type PiiType } from '../detection/types';
-import { ensureOffscreenDocument } from '../inference/offscreen-manager';
+import { ensureOffscreenHostReady } from '../inference/offscreen-manager';
 import {
   INFERENCE_HOST_TARGET,
   InferenceMessageType,
@@ -36,8 +36,8 @@ async function sendTelemetry(
   const settings = await loadSettings();
   if (!settings.telemetryOptIn) return;
 
-  await ensureOffscreenDocument();
   try {
+    await ensureOffscreenHostReady();
     const response = (await chrome.runtime.sendMessage({
       target: INFERENCE_HOST_TARGET,
       type: InferenceMessageType.HOST_SUBMIT_TELEMETRY,

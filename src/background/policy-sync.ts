@@ -10,24 +10,19 @@ import {
   INFERENCE_HOST_TARGET,
   type PolicySyncResponse,
 } from '../inference/messages';
-import { ensureOffscreenDocument } from '../inference/offscreen-manager';
+import { ensureOffscreenHostReady } from '../inference/offscreen-manager';
 import { loadSettings, saveSettings } from './state';
 
 async function sendPolicySync(): Promise<PolicySyncResponse> {
-  await ensureOffscreenDocument();
   try {
+    await ensureOffscreenHostReady();
     const response = (await chrome.runtime.sendMessage({
       target: INFERENCE_HOST_TARGET,
       type: InferenceMessageType.HOST_SYNC_POLICY,
     })) as PolicySyncResponse | undefined;
     return response ?? { ok: false, errorCode: 'host-bad-response' };
   } catch {
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    const response = (await chrome.runtime.sendMessage({
-      target: INFERENCE_HOST_TARGET,
-      type: InferenceMessageType.HOST_SYNC_POLICY,
-    })) as PolicySyncResponse | undefined;
-    return response ?? { ok: false, errorCode: 'host-unreachable' };
+    return { ok: false, errorCode: 'host-listener-timeout' };
   }
 }
 

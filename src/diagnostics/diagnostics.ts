@@ -18,6 +18,24 @@ import { getModeSetting, setModeSetting } from '../inference/settings';
 /** Synthetic sample, not user data. */
 const SAMPLE_TEXT = 'Please email jane.roe@example.com or call 555-010-0199 about invoice 42.';
 
+function diagnosticsHintForHostError(code: string): string {
+  switch (code) {
+    case 'offscreen-create-failed':
+      return 'Offscreen document could not be created; check extension Errors and offscreen permission.';
+    case 'host-listener-timeout':
+      return 'Offscreen host did not answer HOST_PING; rebuild dist/ and reload the extension.';
+    case 'host-no-response':
+    case 'host-message-failed':
+    case 'host-unreachable':
+      return 'No inference host listener; see service worker console for inference-host codes.';
+    case 'firebase-config-missing':
+    case 'firebase-init-failed':
+      return 'Fix .env.local and rebuild before model detection.';
+    default:
+      return 'See service worker console for inference-host log lines.';
+  }
+}
+
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error(`Missing element #${id}`);
@@ -89,6 +107,9 @@ el('run').addEventListener('click', async () => {
     `ran on: ${response.run ? SOURCE_LABELS[response.run.source] : 'n/a'}`,
     `attempt sources: ${response.run?.attemptSources.join(', ') || 'none'}`,
     response.ok ? `spans: ${response.spans.length}` : `error: ${response.errorCode}`,
+    ...(response.ok || !response.errorCode
+      ? []
+      : [`hint: ${diagnosticsHintForHostError(response.errorCode)}`]),
   ];
   if (response.run?.onDeviceViolation) {
     lines.push('WARNING: on-device only requested but on-device did not run.');

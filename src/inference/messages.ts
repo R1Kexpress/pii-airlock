@@ -16,19 +16,14 @@ import type { AppCheckStatus } from '../firebase/app-check';
  * Request payloads carry prompt text because the host needs it; responses and stored reports
  * never do. Nothing here may be logged.
  */
-export const INFERENCE_HOST_TARGET = 'inference-host' as const;
-
-export const InferenceMessageType = {
-  /** Page/popup -> service worker: run model detection (worker ensures the host exists). */
-  MODEL_DETECT: 'AIRLOCK_MODEL_DETECT',
-  /** Page/popup -> service worker: ask the host for diagnostics. */
-  MODEL_DIAGNOSTICS: 'AIRLOCK_MODEL_DIAGNOSTICS',
-  /** Service worker -> host. */
-  HOST_DETECT: 'AIRLOCK_HOST_DETECT',
-  HOST_DIAGNOSTICS: 'AIRLOCK_HOST_DIAGNOSTICS',
-  HOST_SYNC_POLICY: 'AIRLOCK_HOST_SYNC_POLICY',
-  HOST_SUBMIT_TELEMETRY: 'AIRLOCK_HOST_SUBMIT_TELEMETRY',
-} as const;
+export {
+  INFERENCE_HOST_TARGET,
+  InferenceMessageType,
+  isHostPingRequest,
+  isHostPong,
+  type HostPongResponse,
+} from './host-protocol';
+import { INFERENCE_HOST_TARGET, InferenceMessageType } from './host-protocol';
 
 export interface ModelDetectRequest {
   type: typeof InferenceMessageType.MODEL_DETECT;
@@ -51,6 +46,11 @@ export interface HostDetectRequest {
 export interface HostDiagnosticsRequest {
   target: typeof INFERENCE_HOST_TARGET;
   type: typeof InferenceMessageType.HOST_DIAGNOSTICS;
+}
+
+export interface HostPingRequest {
+  target: typeof INFERENCE_HOST_TARGET;
+  type: typeof InferenceMessageType.HOST_PING;
 }
 
 export interface HostSyncPolicyRequest {
