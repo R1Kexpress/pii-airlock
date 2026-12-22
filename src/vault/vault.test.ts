@@ -40,4 +40,43 @@ describe('PlaceholderVault', () => {
     expect(vault.lookup(token)).toBeUndefined();
     expect(vault.getOrCreate('iban', 'DE001')).toBe('[IBAN_1]');
   });
+
+  it('continues numbering across later prompts and reuses tokens for repeated values', () => {
+    const vault = new PlaceholderVault();
+    expect(vault.getOrCreate('email', 'a@x.test')).toBe('[EMAIL_1]');
+    expect(vault.getOrCreate('email', 'b@x.test')).toBe('[EMAIL_2]');
+    expect(vault.getOrCreate('email', 'a@x.test')).toBe('[EMAIL_1]');
+    expect(vault.getOrCreate('email', 'c@x.test')).toBe('[EMAIL_3]');
+    expect(vault.size).toBe(3);
+  });
+
+  it('forget removes one mapping and never reissues its number', () => {
+    const vault = new PlaceholderVault();
+    vault.getOrCreate('email', 'a@x.test');
+    const b = vault.getOrCreate('email', 'b@x.test');
+    vault.forget(b);
+    expect(vault.lookup(b)).toBeUndefined();
+    expect(vault.tokens()).toEqual(['[EMAIL_1]']);
+    expect(vault.getOrCreate('email', 'b@x.test')).toBe('[EMAIL_3]');
+    expect(vault.getOrCreate('email', 'a@x.test')).toBe('[EMAIL_1]');
+  });
+
+  it('clearValues drops values but keeps counters; clear resets them', () => {
+    const vault = new PlaceholderVault();
+    const t = vault.getOrCreate('ssn', '111-11-1111');
+    vault.clearValues();
+    expect(vault.size).toBe(0);
+    expect(vault.lookup(t)).toBeUndefined();
+    expect(vault.getOrCreate('ssn', '222-22-2222')).toBe('[SSN_2]');
+    vault.clear();
+    expect(vault.getOrCreate('ssn', '222-22-2222')).toBe('[SSN_1]');
+  });
+
+  it('lists tokens oldest first', () => {
+    const vault = new PlaceholderVault();
+    vault.getOrCreate('ssn', '1');
+    vault.getOrCreate('email', '2');
+    vault.getOrCreate('ssn', '3');
+    expect(vault.tokens()).toEqual(['[SSN_1]', '[EMAIL_1]', '[SSN_2]']);
+  });
 });
