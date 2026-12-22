@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mock Gemini chat (PII Airlock e2e)</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 2rem;
+        background: #f6f8fb;
+      }
+      mock-gemini-chat {
+        display: block;
+        max-width: 40rem;
+        margin: 0 auto;
+        background: #fff;
+        border-radius: 12px;
+        box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+        padding: 1rem;
+      }
+      .composer {
+        border: 1px solid #d0d7de;
+        border-radius: 8px;
+        padding: 0.75rem;
+        min-height: 4rem;
+      }
+      .composer:focus {
+        outline: 2px solid #1a73e8;
+      }
+      .actions {
+        margin-top: 0.75rem;
+        display: flex;
+        gap: 0.5rem;
+      }
+      button {
+        font: inherit;
+        padding: 0.5rem 1rem;
+        border-radius: 6px;
+        border: none;
+        background: #1a73e8;
+        color: #fff;
+        cursor: pointer;
+      }
+      .response {
+        margin-top: 1.25rem;
+        padding: 0.75rem;
+        border-radius: 8px;
+        background: #f0f4f8;
+        min-height: 2rem;
+        white-space: pre-wrap;
+      }
+      .meta {
+        margin-top: 0.5rem;
+        font-size: 0.8rem;
+        color: #57606a;
+      }
+    </style>
+  </head>
+  <body>
+    <mock-gemini-chat></mock-gemini-chat>
+    <script>
+      class MockGeminiChat extends HTMLElement {
+        #input;
+        #response;
+        #sentPayload;
+        #streamChunks = null;
+        #streaming = false;
+
+        connectedCallback() {
+          const shadow = this.attachShadow({ mode: 'open' });
+          shadow.innerHTML = `
+            <div class="shell">
+              <div
+                class="composer"
+                contenteditable="true"
+                role="textbox"
+                aria-label="Mock chat input"
+                data-testid="mock-chat-input"
+              ></div>
+              <div class="actions">
+                <button type="button" data-testid="mock-chat-send">Send</button>
+              </div>
+              <div class="response" data-testid="mock-chat-response" aria-live="polite"></div>
+              <pre class="meta" data-testid="mock-chat-sent-payload"></pre>
+            </div>
+          `;
+          this.#input = shadow.querySelector('[data-testid="mock-chat-input"]');
+          this.#response = shadow.querySelector('[data-testid="mock-chat-response"]');
+          this.#sentPayload = shadow.querySelector('[data-testid="mock-chat-sent-payload"]');
+          shadow.querySelector('[data-testid="mock-chat-send"]').addEventListener('click', () =>
+            this.#handleSend(),
+          );
+          this.#setDefaultStream();
+        }
+
+        #setDefaultStream() {
+          this.#streamChunks = [
+            'Sure — your reference ',
+            '[SSN',
+            '_1]',
+            ' is on file. Email ',
+            'contact at ',
+            'ada.lovelace@example.co.uk',
+            ' for updates.',
+          ];
+        }
+
+        setStreamChunks(chunks) {
+          this.#streamChunks = chunks;
+        }
+
+        getLastSentText() {
+          return this.#sentPayload?.textContent ?? '';
+        }
+
+        getDisplayedResponse() {
+          return this.#response?.textContent ?? '';
+        }
+
+        isStreaming() {
+          return this.#streaming;
+        }
+
+        async #handleSend() {
+          const text = this.#readInput();
+          this.#sentPayload.textContent = text;
+          this.#response.textContent = '';
+          await this.#playStream(this.#streamChunks ?? []);
+        }
+
+        #readInput() {
+          return this.#input?.innerText?.replace(/\n+$/, '') ?? '';
+        }
+
+        async #playStream(chunks) {
+          this.#streaming = true;
+          let acc = '';
+          for (const chunk of chunks) {
+            await new Promise((r) => setTimeout(r, 40));
+            acc += chunk;
+            this.#response.textContent = acc;
+          }
+          this.#streaming = false;
+        }
+      }
+
+      customElements.define('mock-gemini-chat', MockGeminiChat);
+
+      window.__MOCK_CHAT_API__ = {
+        setStreamChunks(chunks) {
+          document.querySelector('mock-gemini-chat')?.setStreamChunks(chunks);
+        },
+        getLastSentText() {
+          return document.querySelector('mock-gemini-chat')?.getLastSentText() ?? '';
+        },
+        getDisplayedResponse() {
+          return document.querySelector('mock-gemini-chat')?.getDisplayedResponse() ?? '';
+        },
+        isStreaming() {
+          return Boolean(document.querySelector('mock-gemini-chat')?.isStreaming());
+        },
+      };
+    </script>
+  </body>
+</html>
