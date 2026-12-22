@@ -43,3 +43,8 @@ export const HOST_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
 export function logHostBridgeCode(code: string): void {
   console.info(`[PII Airlock] inference-host ${code}`);
 }
+
+/** Model / Firebase AI failures from the offscreen host (codes only; never prompt text). */
+export function logInferenceModelCode(code: string): void {
+  console.info(`[PII Airlock] inference-model ${code}`);
+}

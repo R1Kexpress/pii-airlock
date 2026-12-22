@@ -1,4 +1,9 @@
-import { HostBridgeError, isHostBridgeErrorCode, logHostBridgeCode } from './host-errors';
+import {
+  HostBridgeError,
+  isHostBridgeErrorCode,
+  logHostBridgeCode,
+  logInferenceModelCode,
+} from './host-errors';
 import { ensureOffscreenHostReady } from './offscreen-manager';
 import {
   INFERENCE_HOST_TARGET,
@@ -76,8 +81,12 @@ export async function requestModelDetection(
   if (response.ok && response.spans) {
     void maybeSubmitSpansTelemetry(response.spans, response.run?.source);
   }
-  if (!response.ok && isHostBridgeErrorCode(response.errorCode)) {
-    logHostBridgeCode(response.errorCode);
+  if (!response.ok && response.errorCode) {
+    if (isHostBridgeErrorCode(response.errorCode)) {
+      logHostBridgeCode(response.errorCode);
+    } else {
+      logInferenceModelCode(response.errorCode);
+    }
   }
   return response;
 }

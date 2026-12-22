@@ -1,3 +1,4 @@
+import { classifyCloudFetchError } from '../firebase/ai-error';
 import { initFirebase } from '../firebase/init';
 import { collectDiagnostics } from '../inference/host';
 import { warmUpOnDeviceModel } from '../inference/hybrid-model';
@@ -31,8 +32,41 @@ function diagnosticsHintForHostError(code: string): string {
     case 'firebase-config-missing':
     case 'firebase-init-failed':
       return 'Fix .env.local and rebuild before model detection.';
+    case 'api-not-enabled':
+      return 'Enable Firebase AI Logic for this project in the Firebase console, then wait a few minutes.';
+    default: {
+      if (code.startsWith('fetch-error') || code.startsWith('request-error')) {
+        return cloudFetchHint(code);
+      }
+      return 'See service worker console for inference-host / inference-model log lines.';
+    }
+  }
+}
+
+function cloudFetchHint(errorCode: string): string {
+  switch (classifyCloudFetchError(errorCode)) {
+    case 'api-key-referrer':
+      return (
+        'HTTP 403 on the cloud API is often the Browser API key blocking chrome-extension:// origins. ' +
+        'In Google Cloud Console → Credentials → your Firebase web API key: set Application restrictions ' +
+        'to “None” for local testing, or add HTTP referrer chrome-extension://<your-extension-id>/* and rebuild/reload.'
+      );
+    case 'app-check':
+      return (
+        'App Check rejected the request. Register the debug token from the offscreen document console ' +
+        '(when VITE_APPCHECK_DEBUG_TOKEN is set) under Firebase → App Check → Manage debug tokens.'
+      );
+    case 'ai-logic-api':
+      return 'Firebase AI Logic API is not enabled for this project.';
+    case 'csp-or-network':
+      return (
+        'Network or CSP blocked the request (status missing or 0). Reload the extension; connect-src ' +
+        'should include https://*.googleapis.com on extension pages.'
+      );
+    case 'http-other':
+      return 'Cloud HTTP error — check status= and host= in the error code and Firebase/GCP console for that API.';
     default:
-      return 'See service worker console for inference-host log lines.';
+      return 'See service worker console for inference-model log lines.';
   }
 }
 
