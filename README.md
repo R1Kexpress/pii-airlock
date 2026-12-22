@@ -97,8 +97,7 @@ firebase deploy --only hosting
 
 - `site/` — public landing page and client-side regex demo
 - `src/detection/` — regex detectors, merge logic, types
-- `src/vault/` — placeholder vault, rewrite, restore
-- `src/config/chat-sites.ts` — chat DOM selectors
+- `src/sites/config.ts` — per-site chat DOM selectors and input/send strategies (Gemini entry unverified; see docs/ARCHITECTURE-interception.md)
 - `src/firebase/` — Firebase init (env config, App Check debug wiring)
 - `src/inference/` — hybrid model client, offscreen host, service-worker bridge
 - `src/diagnostics/` — manual verification page
