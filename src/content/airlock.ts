@@ -6,6 +6,8 @@
 import { detectPiiRegex } from '../detection/regex';
 import { createStatusBus, type AirlockStatusEvent } from '../protocol/events';
 import type { SiteConfig } from '../sites/config';
+import { createConversationSession } from './conversation-session';
+import { watchConversation, watchEnabledSetting } from './conversation-watch';
 import { createInputAdapter } from './input-adapter';
 import { createInterceptor } from './intercept';
 import { sendProtectRequest } from './messaging';
@@ -87,9 +89,16 @@ export function startAirlock(site: SiteConfig, options: StartOptions = {}): Airl
     controller: { onSendIntent: () => controller.onSendIntent() },
   });
 
+  // One in-memory vault for the whole conversation (decision O1). It is cleared when the user
+  // moves to another conversation, on unload, when Airlock is switched off, and by its caps.
+  const session = createConversationSession({ site });
+  const stopWatchingConversation = watchConversation(window, () => session.clear('navigation'));
+  const stopWatchingEnabled = watchEnabledSetting(() => session.clear('disabled'));
+
   const controller = createTurnController({
     site,
     input,
+    session,
     sendProtect: sendProtectRequest,
     detectLocal: detectPiiRegex,
     triggerSend: () =>
@@ -97,12 +106,13 @@ export function startAirlock(site: SiteConfig, options: StartOptions = {}): Airl
         ...DEFAULT_SEND_ENV,
         wrap: (dispatch) => interceptor.bypassWhile(dispatch),
       }),
-    createObserver: (vault, callbacks) => createResponseObserver({ site, vault, callbacks }),
+    createObserver: (vault, callbacks, epoch) =>
+      createResponseObserver({ site, vault, callbacks, epoch }),
     emit: bus.emit,
     ui,
   });
 
-  const onPageHide = (): void => controller.abort();
+  const onPageHide = (): void => controller.abort('unload');
   interceptor.install();
   window.addEventListener('pagehide', onPageHide);
 
@@ -111,7 +121,9 @@ export function startAirlock(site: SiteConfig, options: StartOptions = {}): Airl
     stop() {
       interceptor.uninstall();
       window.removeEventListener('pagehide', onPageHide);
-      controller.abort();
+      stopWatchingConversation();
+      stopWatchingEnabled();
+      controller.abort('stopped');
       ui.destroy?.();
     },
   };

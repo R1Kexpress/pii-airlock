@@ -38,6 +38,8 @@ export const DEFAULT_SESSION_LIMITS: SessionLimits = {
 export interface TurnScope {
   /** Forgets the mappings this turn added (the prompt was never sent). Older ones stay. */
   rollback(): void;
+  /** The turn is over. Until every turn is released the vault does not expire. Idempotent. */
+  release(): void;
 }
 
 export interface ConversationSession {
@@ -59,6 +61,8 @@ export interface ConversationSessionDeps {
   limits?: Partial<SessionLimits>;
 }
 
+const RETRY_WHILE_ACTIVE_MS = 60_000;
+
 export function createConversationSession(deps: ConversationSessionDeps): ConversationSession {
   const limits: SessionLimits = { ...DEFAULT_SESSION_LIMITS, ...deps.limits };
   const vault = new PlaceholderVault();
@@ -66,6 +70,8 @@ export function createConversationSession(deps: ConversationSessionDeps): Conver
   let epoch: MessageEpoch | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let lifetimeTimer: ReturnType<typeof setTimeout> | undefined;
+  let activeTurns = 0;
+  let generation = 0;
 
   const stopTimers = (): void => {
     if (idleTimer !== undefined) clearTimeout(idleTimer);
@@ -78,6 +84,8 @@ export function createConversationSession(deps: ConversationSessionDeps): Conver
     const hadValues = vault.size > 0;
     stopTimers();
     epoch = undefined;
+    generation += 1;
+    activeTurns = 0;
     if (reason === 'expired') vault.clearValues();
     else vault.clear();
     for (const listener of [...listeners]) {
@@ -89,10 +97,21 @@ export function createConversationSession(deps: ConversationSessionDeps): Conver
     }
   };
 
-  const touch = (): void => {
-    if (idleTimer !== undefined) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => clear('expired'), limits.idleMs);
+  // A turn in flight keeps its mappings: expiry waits for it and is checked again afterwards.
+  const expireIdle = (): void => {
+    if (activeTurns > 0) touch();
+    else clear('expired');
   };
+
+  const expireLifetime = (): void => {
+    if (activeTurns > 0) lifetimeTimer = setTimeout(expireLifetime, RETRY_WHILE_ACTIVE_MS);
+    else clear('expired');
+  };
+
+  function touch(): void {
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = setTimeout(expireIdle, limits.idleMs);
+  }
 
   const prune = (): void => {
     const tokens = vault.tokens();
@@ -115,12 +134,22 @@ export function createConversationSession(deps: ConversationSessionDeps): Conver
     beginTurn() {
       if (!epoch) {
         epoch = createMessageEpoch(deps.root ?? document, deps.site);
-        lifetimeTimer = setTimeout(() => clear('expired'), limits.maxLifetimeMs);
+        lifetimeTimer = setTimeout(expireLifetime, limits.maxLifetimeMs);
       }
       prune();
       touch();
       const before = new Set(vault.tokens());
+      activeTurns += 1;
+      const born = generation;
+      let released = false;
       return {
+        release() {
+          if (released) return;
+          released = true;
+          if (born !== generation) return;
+          activeTurns -= 1;
+          if (vault.size > 0) touch();
+        },
         rollback() {
           for (const token of vault.tokens()) {
             if (!before.has(token)) vault.forget(token);

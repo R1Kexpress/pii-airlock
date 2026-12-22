@@ -1,8 +1,9 @@
 /**
- * One user send = one turn = one vault lifetime (architecture doc sections 2 and 4).
+ * One user send = one turn; the vault belongs to the conversation (architecture doc sections 2
+ * and 4, decision O1), not to the turn.
  *
- * The controller is the state machine over `TURN_PHASES`. It owns the vault, asks the service
- * worker for detection spans (falling back to local regex), shows the preview, rewrites the input
+ * The controller is the state machine over `TURN_PHASES`. It borrows the conversation's vault
+ * from the `ConversationSession`, asks the service worker for detection spans (falling back to local regex), shows the preview, rewrites the input
  * with verified read-back, re-triggers the send and hands the response DOM to the observer.
  *
  * Privacy: prompt text lives only in local variables of one turn. Nothing here logs, persists or
@@ -29,7 +30,14 @@ import {
 } from '../protocol/events';
 import { applyProtection, keepFromDecisions } from '../protocol/protect';
 import type { SiteConfig } from '../sites/config';
-import { PlaceholderVault } from '../vault/vault';
+import type { PlaceholderVault } from '../vault/vault';
+import {
+  createConversationSession,
+  type ClearReason,
+  type ConversationSession,
+  type TurnScope,
+} from './conversation-session';
+import type { MessageEpoch } from './message-epoch';
 import { sameInputText, type InputAdapter } from './input-adapter';
 import type { ResponseObserver, ResponseObserverCallbacks } from './response-observer';
 import type { SendTriggerResult } from './send-trigger';
@@ -70,7 +78,13 @@ export interface TurnControllerDeps {
   detectLocal: (text: string) => DetectionSpan[];
   /** Re-triggers the site's send. The wiring sets the intercept bypass flag around it. */
   triggerSend: () => Promise<SendTriggerResult>;
-  createObserver: (vault: PlaceholderVault, callbacks: ResponseObserverCallbacks) => ResponseObserver;
+  createObserver: (
+    vault: PlaceholderVault,
+    callbacks: ResponseObserverCallbacks,
+    epoch: MessageEpoch | undefined,
+  ) => ResponseObserver;
+  /** The conversation's vault holder. A private one is created when omitted (tests). */
+  session?: ConversationSession;
   emit: (event: AirlockStatusEvent) => void;
   ui: TurnUi;
   makeId?: () => string;
@@ -91,15 +105,17 @@ export interface TurnController {
    * means the caller must cancel the event; the controller then runs the turn asynchronously.
    */
   onSendIntent(): SendIntent;
-  /** Page teardown or navigation: clear the vault, disconnect the observer, close dialogs. */
-  abort(): void;
+  /** Page teardown: end the turn, stop restoring, clear the conversation vault, close dialogs. */
+  abort(reason?: ClearReason): void;
 }
 
 interface Turn {
   id: string;
   aborted: boolean;
   restarts: number;
-  vault?: PlaceholderVault;
+  scope?: TurnScope;
+  /** True once the protected prompt was answered; its vault entries then belong to the conversation. */
+  committed?: boolean;
   observer?: ResponseObserver;
   /** Set when the programmatic send failed and the user has to press send themselves. */
   manualSend?: { protectedText: string };
@@ -134,8 +150,12 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
   const hardTimeoutMs = deps.hardTimeoutMs ?? contentHardTimeoutMs(TIMEOUTS.modelDefaultMs);
   const sendConfirmMs = deps.sendConfirmMs ?? 2000;
 
+  const session = deps.session ?? createConversationSession({ site: deps.site });
   let phase: TurnPhase = 'idle';
   let current: Turn | undefined;
+  let lastTurnId = '';
+  /** Observer of the last answered turn; keeps restoring re-rendered answers until cleared. */
+  let watcher: ResponseObserver | undefined;
 
   const emit = (turn: Turn, event: DistributiveOmit<AirlockStatusEvent, 'turnId'>): void => {
     deps.emit({ ...event, turnId: turn.id } as AirlockStatusEvent);
@@ -147,12 +167,16 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
     emit(turn, { kind: 'phase', phase });
   };
 
-  const clearVault = (turn: Turn): void => {
-    if (turn.vault) {
-      turn.vault.clear();
-      turn.vault = undefined;
-      emit(turn, { kind: 'vault-cleared' });
-    }
+  const disposeWatcher = (): void => {
+    watcher?.dispose();
+    watcher = undefined;
+  };
+
+  /** The prompt never made it out protected: forget the mappings this turn added. */
+  const rollbackTurn = (turn: Turn): void => {
+    turn.scope?.rollback();
+    turn.scope?.release();
+    turn.scope = undefined;
   };
 
   const endTurn = (turn: Turn, outcome: 'done' | 'failed'): void => {
@@ -160,7 +184,12 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
       turn.observer.dispose();
       turn.observer = undefined;
     }
-    clearVault(turn);
+    if (turn.committed) {
+      turn.scope?.release();
+      turn.scope = undefined;
+    } else {
+      rollbackTurn(turn);
+    }
     if (phase !== 'idle') {
       if (phase !== 'done' && phase !== 'failed') {
         setPhase(turn, canTransition(phase, outcome) ? outcome : 'failed');
@@ -258,7 +287,7 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
    */
   const verifyInput = (turn: Turn, text: string): boolean => {
     if (inputUnchanged(text)) return true;
-    clearVault(turn);
+    rollbackTurn(turn);
     if (turn.restarts < 1) {
       const next: Turn = { id: makeId(), aborted: false, restarts: turn.restarts + 1 };
       endTurn(turn, 'done');
@@ -282,15 +311,15 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
     redactByIndex: Record<number, boolean>,
   ): Promise<void> => {
     setPhase(turn, 'rewriting');
-    const vault = new PlaceholderVault();
-    turn.vault = vault;
+    turn.scope = session.beginTurn();
+    const vault = session.vault;
     const keep = keepFromDecisions(spans, redactByIndex);
     const result = applyProtection(text, spans, vault, keep);
 
     if (!verifyInput(turn, text)) return;
 
     if (result.replaced === 0) {
-      clearVault(turn);
+      rollbackTurn(turn);
       setPhase(turn, 'done');
       await sendOriginal(turn, 'user-allowed-all', text);
       endTurn(turn, 'done');
@@ -300,7 +329,7 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
     const written = await deps.input.write(result.text);
     if (!isLive(turn)) return;
     if (!written.ok) {
-      clearVault(turn);
+      rollbackTurn(turn);
       // A failed strategy may have left partial or duplicated text; only offer to send the
       // original when the box verifiably holds it again.
       const restored = inputUnchanged(text) || (await deps.input.write(text)).ok;
@@ -319,10 +348,14 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
         if (!isLive(turn)) return;
         setPhase(turn, 'finalizing');
         emit(turn, { kind: 'restored', tokensRestored });
+        turn.committed = true;
+        watcher = turn.observer;
+        turn.observer = undefined;
         endTurn(turn, 'done');
       },
     };
-    const observer = deps.createObserver(vault, callbacks);
+    disposeWatcher();
+    const observer = deps.createObserver(vault, callbacks, session.epoch);
     turn.observer = observer;
     observer.start();
     setPhase(turn, 'awaiting-response');
@@ -355,6 +388,7 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
       const detection = await detect(turn, text);
       if (!isLive(turn)) return;
 
+      if (detection.disabled) session.clear('disabled');
       if (detection.disabled || detection.spans.length === 0) {
         if (!verifyInput(turn, text)) return;
         setPhase(turn, 'done');
@@ -386,21 +420,35 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
       if (error instanceof Aborted) return;
       if (!isLive(turn)) return;
       const code: AirlockErrorCode = error instanceof Unchecked ? error.code : 'internal';
-      clearVault(turn);
+      rollbackTurn(turn);
       await askUnchecked(turn, code, true);
     }
   };
 
-  const abort = (): void => {
+  /** Ends the in-flight turn without touching the conversation's earlier mappings. */
+  const abortTurn = (): void => {
     const turn = current;
     if (!turn) return;
     turn.aborted = true;
     deps.ui.dismissAll();
     turn.observer?.dispose();
     turn.observer = undefined;
-    clearVault(turn);
+    if (!turn.committed) rollbackTurn(turn);
     phase = 'idle';
     current = undefined;
+  };
+
+  session.onClear(({ reason, hadValues }) => {
+    disposeWatcher();
+    if (hadValues) deps.emit({ kind: 'vault-cleared', turnId: current?.id ?? lastTurnId });
+    // Expiry is time-based and says nothing about the turn; `disabled` lets a turn that is
+    // already sending the original finish.
+    if (reason === 'navigation' || reason === 'unload' || reason === 'stopped') abortTurn();
+  });
+
+  const abort = (reason: ClearReason = 'unload'): void => {
+    abortTurn();
+    session.clear(reason);
   };
 
   return {
@@ -426,7 +474,7 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
           current.manualSend = undefined;
           return 'pass';
         }
-        abort();
+        abortTurn();
       }
 
       const text = deps.input.read();
@@ -439,6 +487,7 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
         return 'pass';
       }
       const turn: Turn = { id: makeId(), aborted: false, restarts: 0 };
+      lastTurnId = turn.id;
       current = turn;
       void runTurn(turn);
       return 'swallow';

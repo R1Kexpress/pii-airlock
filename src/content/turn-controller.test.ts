@@ -162,7 +162,7 @@ afterEach(() => {
 });
 
 describe('protected send', () => {
-  it('detects, previews, rewrites with verified write, sends, restores, then clears the vault', async () => {
+  it('detects, previews, rewrites with verified write, sends, restores, then keeps the conversation vault', async () => {
     const h = setup();
     expect(h.controller.onSendIntent()).toBe('swallow');
     await settle(h);
@@ -185,9 +185,14 @@ describe('protected send', () => {
     h.observer.callbacks!.onEnd({ tokensRestored: 2, reason: 'idle' });
     expect(phases(h).slice(-4)).toEqual(['streaming', 'finalizing', 'done', 'idle']);
     expect(h.events).toContainEqual(expect.objectContaining({ kind: 'restored', tokensRestored: 2 }));
+    expect(h.events).not.toContainEqual(expect.objectContaining({ kind: 'vault-cleared' }));
+    expect(h.vault?.lookup('[SSN_1]')).toBe(SSN);
+    expect(h.controller.busy).toBe(false);
+    expect(h.observer.disposed).toBe(false);
+
+    h.controller.abort();
     expect(h.events).toContainEqual(expect.objectContaining({ kind: 'vault-cleared' }));
     expect(h.vault?.lookup('[SSN_1]')).toBeUndefined();
-    expect(h.controller.busy).toBe(false);
     expect(h.observer.disposed).toBe(true);
   });
 
