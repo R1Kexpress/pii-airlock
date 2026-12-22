@@ -14,6 +14,8 @@ export interface PreviewPanelProps {
   onRedactChange?: (spanIndex: number, redact: boolean) => void;
   onSendProtected?: () => void;
   onSendOriginal?: () => void;
+  /** When set, a Cancel button is rendered (used by the in-page dialog, not the popup). */
+  onCancel?: () => void;
 }
 
 export interface PreviewPanelHandle {
@@ -138,6 +140,14 @@ export function createPreviewPanel(
     sendOriginal.textContent = 'Send original';
     sendOriginal.addEventListener('click', () => props.onSendOriginal?.());
     actions.append(sendProtected, sendOriginal);
+    if (props.onCancel) {
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'btn cancel';
+      cancel.textContent = 'Cancel';
+      cancel.addEventListener('click', () => props.onCancel?.());
+      actions.append(cancel);
+    }
     root.append(actions);
   };
 

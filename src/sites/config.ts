@@ -112,7 +112,14 @@ export const GEMINI_SITE: SiteConfig = {
   selectorsVerified: false,
   input: {
     selectors: [
-      // TODO(verify): Quill-style editor inside the <rich-textarea> custom element.
+      // Observed 2026-12-22 on a signed-out Chromium session. Gemini served two different DOMs
+      // to fresh profiles: variant A (Angular, Quill editor in <rich-textarea>) and variant B
+      // (Lexical editor, atomic CSS classes, no custom elements). Not yet confirmed signed in.
+      // Variant B:
+      'div[contenteditable="true"][data-test-id="prompt-input"]',
+      '[data-lexical-editor="true"][contenteditable="true"]',
+      // Variant A (the Quill editor; a hidden div.ql-clipboard[contenteditable] also exists and
+      // must not be picked, so keep these specific entries before the generic fallbacks):
       'rich-textarea div.ql-editor[contenteditable="true"]',
       'rich-textarea [contenteditable="true"]',
       'div.ql-editor[contenteditable="true"]',
@@ -129,7 +136,9 @@ export const GEMINI_SITE: SiteConfig = {
   },
   send: {
     buttonSelectors: [
-      // TODO(verify)
+      // Observed in both variants (signed out): `aria-label="Send message"`; the button only
+      // exists while the input holds text. Variant B also has data-test-id="send-button".
+      'button[data-test-id="send-button"]',
       'button[aria-label="Send message"]',
       'button[aria-label*="send" i]',
       'button.send-button',
@@ -143,16 +152,25 @@ export const GEMINI_SITE: SiteConfig = {
   },
   response: {
     messageSelectors: [
-      // TODO(verify): custom elements used for assistant turns.
+      // Variant B: <section aria-label="Gemini" data-test-id="model-response">.
+      'section[data-test-id="model-response"]',
+      // Variant A (observed): <model-response><...><message-content><div class="markdown">.
       'model-response message-content',
       'model-response .markdown',
       'message-content .markdown',
       'model-response',
       '[data-test-id="model-response-text"]',
     ],
-    userMessageSelectors: ['user-query', '.user-query-container', '[data-test-id="user-query"]'],
+    userMessageSelectors: [
+      'user-query',
+      '.user-query-container',
+      '[data-test-id="user-query"]',
+      '[data-testid="user-prompt-bubble"]',
+    ],
     streamingIndicatorSelectors: [
-      // TODO(verify): control shown while a response is generating.
+      // Observed: while generating, the send button is replaced by `aria-label="Stop response"`
+      // (variant B: data-test-id="stop-button").
+      'button[data-test-id="stop-button"]',
       'button[aria-label*="stop" i]',
       'button:has(mat-icon[fonticon="stop"])',
       'model-response[aria-busy="true"]',

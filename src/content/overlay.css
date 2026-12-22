@@ -1,0 +1,110 @@
+:host {
+  all: initial;
+}
+
+.airlock-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+  font-family: var(--font);
+  color: var(--text);
+}
+
+.airlock-toasts {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 360px;
+  pointer-events: none;
+}
+
+.airlock-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.airlock-toast[data-level='warn'] {
+  border-left-color: var(--warn);
+}
+
+.airlock-toast[data-level='error'] {
+  border-left-color: var(--danger);
+}
+
+.airlock-toast[data-level='info'] {
+  border-left-color: var(--accent);
+}
+
+.airlock-toast button {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.airlock-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 17, 21, 0.45);
+  pointer-events: auto;
+}
+
+.airlock-dialog {
+  max-width: 600px;
+  max-height: 90vh;
+  overflow: auto;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.airlock-dialog .preview-panel {
+  max-width: none;
+  border: none;
+  box-shadow: none;
+}
+
+.airlock-dialog h2 {
+  margin: 0 0 6px;
+  font-size: 1.05rem;
+}
+
+.airlock-ask {
+  padding: 16px;
+  max-width: 460px;
+}
+
+.airlock-ask p {
+  margin: 0 0 14px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.btn.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: transparent;
+}
+
+.btn.cancel {
+  background: transparent;
+}
