@@ -9,11 +9,15 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:precision-recall": "vitest run tests/precision-recall",
+    "test:e2e": "playwright test",
+    "test:e2e:headed": "playwright test --headed",
     "lint": "eslint ."
   },
   "devDependencies": {
     "@crxjs/vite-plugin": "^2.0.3",
     "@eslint/js": "^9.39.1",
+    "@playwright/test": "^1.49.1",
     "@types/chrome": "^0.0.287",
     "@types/node": "^24.10.0",
     "eslint": "^9.39.1",
