@@ -6,13 +6,17 @@
 import { detectPiiRegex } from '../detection/regex';
 import { createStatusBus, type AirlockStatusEvent } from '../protocol/events';
 import type { SiteConfig } from '../sites/config';
-import { createConversationSession } from './conversation-session';
+import { createConversationSession, type SessionLimits } from './conversation-session';
 import { watchConversation, watchEnabledSetting } from './conversation-watch';
 import { createInputAdapter } from './input-adapter';
 import { createInterceptor } from './intercept';
 import { sendProtectRequest } from './messaging';
 import { createOverlay, type Overlay } from './overlay';
-import { createResponseObserver } from './response-observer';
+import {
+  DEFAULT_OBSERVER_TIMINGS,
+  createResponseObserver,
+  type ResponseObserverTimings,
+} from './response-observer';
 import { DEFAULT_SEND_ENV, triggerSend } from './send-trigger';
 import { describeStatusEvent } from './status-notices';
 import { createTurnController, type TurnController, type TurnUi } from './turn-controller';
@@ -25,6 +29,9 @@ export interface AirlockHandle {
 export interface StartOptions {
   ui?: TurnUi & { destroy?: () => void };
   log?: boolean;
+  /** Test hooks: shorter observer timings and vault limits. */
+  timings?: Partial<ResponseObserverTimings>;
+  limits?: Partial<SessionLimits>;
 }
 
 /** Static, non-sensitive diagnostics: enum/count fields of status events only. */
@@ -91,7 +98,7 @@ export function startAirlock(site: SiteConfig, options: StartOptions = {}): Airl
 
   // One in-memory vault for the whole conversation (decision O1). It is cleared when the user
   // moves to another conversation, on unload, when Airlock is switched off, and by its caps.
-  const session = createConversationSession({ site });
+  const session = createConversationSession({ site, limits: options.limits });
   const stopWatchingConversation = watchConversation(window, () => session.clear('navigation'));
   const stopWatchingEnabled = watchEnabledSetting(() => session.clear('disabled'));
 
@@ -107,7 +114,13 @@ export function startAirlock(site: SiteConfig, options: StartOptions = {}): Airl
         wrap: (dispatch) => interceptor.bypassWhile(dispatch),
       }),
     createObserver: (vault, callbacks, epoch) =>
-      createResponseObserver({ site, vault, callbacks, epoch }),
+      createResponseObserver({
+        site,
+        vault,
+        callbacks,
+        epoch,
+        timings: { ...DEFAULT_OBSERVER_TIMINGS, ...options.timings },
+      }),
     emit: bus.emit,
     ui,
   });
