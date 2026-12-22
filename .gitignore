@@ -1,5 +1,8 @@
 node_modules/
 dist/
+.playwright-extension-profile/
+playwright-report/
+test-results/
 *.log
 .DS_Store
 .env

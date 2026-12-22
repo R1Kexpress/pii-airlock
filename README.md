@@ -20,6 +20,8 @@ npm install
 | `npm run dev`  | Vite dev build with CRX HMR      |
 | `npm run build`| Production extension to `dist/`  |
 | `npm test`     | Vitest unit tests                |
+| `npm run test:precision-recall` | Regex layer metrics on `tests/data/labeled-prompts.json` (draft labels) |
+| `npm run test:e2e` | Playwright e2e (requires `npm run build` first) |
 | `npm run lint` | ESLint                           |
 
 ## Firebase AI Logic (hybrid inference)
@@ -36,6 +38,12 @@ are git-ignored. Then `npm run build`.
 - `chrome-extension://<id>/src/diagnostics/diagnostics.html` (popup: "Open diagnostics") downloads
   the on-device model (needs a click), checks `LanguageModel` in the page and in the offscreen
   host, and runs detection per mode.
+
+## Automated tests
+
+- **Unit**: `npm test`
+- **Regex precision/recall**: `npm test` includes `tests/precision-recall/`; prints per-category metrics. Labels in `tests/data/labeled-prompts.json` are **draft** until you verify them.
+- **E2E (mock chat)**: `npm run build` then `npm run test:e2e`. Loads `dist/` in Chromium with a local mock Gemini-like page (`tests/e2e/fixtures/mock-chat.html`). Interception scenarios are `test.fixme` until the content script wires send; privacy/storage checks run today. Extensions cannot use the default headless shell — CI uses `xvfb-run` with headed Chromium.
 
 ## Load unpacked (manual check in Chrome)
 
@@ -55,6 +63,9 @@ are git-ignored. Then `npm run build`.
 - `src/background/` — service worker + messaging
 - `src/content/` — content script stub
 - `src/popup/` — popup UI stub
+- `tests/e2e/` — Playwright extension tests + mock chat fixture
+- `tests/data/labeled-prompts.json` — draft labeled prompts for regex metrics
+- `tests/precision-recall/` — precision/recall runner for the regex layer
 - `SPEC.md` — plan, rules, build order
 
 ## License
