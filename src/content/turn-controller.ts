@@ -301,9 +301,11 @@ export function createTurnController(deps: TurnControllerDeps): TurnController {
     if (!isLive(turn)) return;
     if (!written.ok) {
       clearVault(turn);
-      const restored = await deps.input.write(text);
+      // A failed strategy may have left partial or duplicated text; only offer to send the
+      // original when the box verifiably holds it again.
+      const restored = inputUnchanged(text) || (await deps.input.write(text)).ok;
       if (!isLive(turn)) return;
-      await askUnchecked(turn, 'input-write-failed', restored.ok);
+      await askUnchecked(turn, 'input-write-failed', restored);
       return;
     }
 

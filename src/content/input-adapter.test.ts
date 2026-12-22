@@ -83,6 +83,28 @@ describe('writing with verified read-back', () => {
     expect(calls).toContain('insertText');
   });
 
+  it('lets the editor observe the selection before inserting (Lexical needs a tick)', async () => {
+    const ed = editable('old');
+    const order: string[] = [];
+    const result = await writeElementText(
+      ed,
+      'new',
+      cfg,
+      env({
+        settle: async () => {
+          order.push('settle');
+        },
+        exec: (cmd, value) => {
+          order.push(cmd);
+          if (cmd === 'insertText') ed.textContent = value ?? '';
+          return true;
+        },
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(order.slice(0, 2)).toEqual(['settle', 'insertText']);
+  });
+
   it('inserts multi-line text line by line with paragraph breaks', async () => {
     const ed = editable('');
     ed.innerHTML = '<p>stale</p>';

@@ -114,6 +114,7 @@ function setup(overrides: Partial<TurnControllerDeps> = {}): Harness {
           h.input.text = text;
           return { ok: true, strategy: 'exec-command' };
         }
+        h.input.text = `${PROMPT}${text}`;
         return { ok: false, reason: 'read-back-mismatch' };
       },
       focus: vi.fn(),
@@ -466,14 +467,25 @@ describe('input edits during the turn', () => {
 });
 
 describe('write and send failures', () => {
-  it('asks when the write cannot be verified, restoring the original first', async () => {
+  it('asks when the write cannot be verified, restoring a garbled input first', async () => {
     const h = setup();
     h.input.writeOk = false;
     h.controller.onSendIntent();
     await settle(h);
     expect(h.sends).toBe(0);
     expect(h.ui.asked[0]).toMatchObject({ code: 'input-write-failed', canSendUnprotected: true });
+    expect(h.input.text).toBe(PROMPT);
     expect(h.vault?.lookup('[SSN_1]')).toBeUndefined();
+  });
+
+  it('does not rewrite the input when a failed write left the original untouched', async () => {
+    const h = setup();
+    h.deps.input.write = vi.fn(async () => ({ ok: false as const, reason: 'no-strategy-applied' as const }));
+    h.controller = createTurnController(h.deps);
+    h.controller.onSendIntent();
+    await settle(h);
+    expect(h.deps.input.write).toHaveBeenCalledTimes(1);
+    expect(h.ui.asked[0]).toMatchObject({ canSendUnprotected: true });
   });
 
   it('offers only Cancel when the original cannot be restored', async () => {

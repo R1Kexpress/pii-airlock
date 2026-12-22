@@ -93,7 +93,7 @@ function fireInput(el: EditableElement, text: string): void {
   }
 }
 
-type Attempt = (el: EditableElement, text: string, env: WriteEnv) => boolean;
+type Attempt = (el: EditableElement, text: string, env: WriteEnv) => boolean | Promise<boolean>;
 
 function execInsert(env: WriteEnv, command: string, value?: string): boolean {
   const exec = (env.doc as Document & { execCommand?: Document['execCommand'] }).execCommand;
@@ -106,9 +106,12 @@ function execInsert(env: WriteEnv, command: string, value?: string): boolean {
 }
 
 const attempts: Record<InputWriteStrategy, Attempt> = {
-  'exec-command': (el, text, env) => {
+  'exec-command': async (el, text, env) => {
     focusElement(el);
     selectAllContents(el, env.doc);
+    // Lexical (Gemini variant B) only learns about a programmatic selection on the asynchronous
+    // `selectionchange`; inserting in the same task appends to the old text instead of replacing.
+    await env.settle();
     if (text === '') return execInsert(env, 'delete');
     const lines = text.split('\n');
     for (let i = 0; i < lines.length; i += 1) {
@@ -118,9 +121,10 @@ const attempts: Record<InputWriteStrategy, Attempt> = {
     return true;
   },
 
-  'synthetic-paste': (el, text, env) => {
+  'synthetic-paste': async (el, text, env) => {
     focusElement(el);
     selectAllContents(el, env.doc);
+    await env.settle();
     let transfer: DataTransfer;
     try {
       transfer = new DataTransfer();
@@ -176,7 +180,7 @@ export async function writeElementText(
   for (const strategy of config.write) {
     let applied = false;
     try {
-      applied = attempts[strategy](el, text, env);
+      applied = await attempts[strategy](el, text, env);
     } catch {
       applied = false;
     }
