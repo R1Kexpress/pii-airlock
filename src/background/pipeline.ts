@@ -1,5 +1,6 @@
 import { mergeDetections } from '../detection/merge';
 import type { DetectionSpan, PiiType } from '../detection/types';
+import { HOST_UNAVAILABLE_CODES } from '../inference/host-errors';
 import type { ModelDetectResponse } from '../inference/messages';
 import {
   clampModelTimeoutMs,
@@ -23,12 +24,7 @@ export interface ProtectPipelineDeps {
   clearTimeout: typeof globalThis.clearTimeout;
 }
 
-const UNAVAILABLE_ERROR_CODES = new Set([
-  'host-unreachable',
-  'host-bad-response',
-  'firebase-config-missing',
-  'firebase-init-failed',
-]);
+const UNAVAILABLE_ERROR_CODES: ReadonlySet<string> = HOST_UNAVAILABLE_CODES;
 
 export function isUnavailableModelError(errorCode: string): boolean {
   return UNAVAILABLE_ERROR_CODES.has(errorCode) || errorCode.startsWith('on-device-unavailable');

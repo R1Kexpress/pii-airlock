@@ -1,4 +1,5 @@
-import { ensureOffscreenDocument } from './offscreen-manager';
+import { HostBridgeError, isHostBridgeErrorCode, logHostBridgeCode } from './host-errors';
+import { ensureOffscreenHostReady } from './offscreen-manager';
 import {
   INFERENCE_HOST_TARGET,
   InferenceMessageType,
@@ -14,15 +15,38 @@ import { setInferenceMode } from '../background/state';
 import { getModeSetting, saveLastRun } from './settings';
 import { toUiInferenceMode, type InferenceModeSetting } from './modes';
 
-async function sendToHost<T>(message: HostDetectRequest | HostDiagnosticsRequest): Promise<T> {
-  await ensureOffscreenDocument();
+async function sendToHost<T>(
+  message: HostDetectRequest | HostDiagnosticsRequest,
+): Promise<T> {
+  await ensureOffscreenHostReady();
   try {
-    return (await chrome.runtime.sendMessage(message)) as T;
-  } catch {
-    // The host page may still be registering its listener right after creation; retry once.
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    return (await chrome.runtime.sendMessage(message)) as T;
+    const response = await chrome.runtime.sendMessage(message);
+    if (response === undefined) {
+      throw new HostBridgeError('host-no-response');
+    }
+    return response as T;
+  } catch (error) {
+    if (error instanceof HostBridgeError) throw error;
+    throw new HostBridgeError('host-message-failed');
   }
+}
+
+function toModelFailure(error: unknown): ModelDetectResponse {
+  if (error instanceof HostBridgeError) {
+    logHostBridgeCode(error.code);
+    return { ok: false, errorCode: error.code };
+  }
+  logHostBridgeCode('host-unreachable');
+  return { ok: false, errorCode: 'host-unreachable' };
+}
+
+function toDiagnosticsFailure(error: unknown): DiagnosticsResponse {
+  if (error instanceof HostBridgeError) {
+    logHostBridgeCode(error.code);
+    return { ok: false, errorCode: error.code };
+  }
+  logHostBridgeCode('host-unreachable');
+  return { ok: false, errorCode: 'host-unreachable' };
 }
 
 export async function requestModelDetection(
@@ -38,10 +62,11 @@ export async function requestModelDetection(
       text,
       mode: resolvedMode,
     });
-  } catch {
-    return { ok: false, errorCode: 'host-unreachable' };
+  } catch (error) {
+    return toModelFailure(error);
   }
   if (!response || typeof response !== 'object' || typeof response.ok !== 'boolean') {
+    logHostBridgeCode('host-bad-response');
     return { ok: false, errorCode: 'host-bad-response' };
   }
   if (response.run) {
@@ -50,6 +75,9 @@ export async function requestModelDetection(
   }
   if (response.ok && response.spans) {
     void maybeSubmitSpansTelemetry(response.spans, response.run?.source);
+  }
+  if (!response.ok && isHostBridgeErrorCode(response.errorCode)) {
+    logHostBridgeCode(response.errorCode);
   }
   return response;
 }
@@ -61,8 +89,8 @@ export async function requestDiagnostics(): Promise<DiagnosticsResponse> {
       type: InferenceMessageType.HOST_DIAGNOSTICS,
     });
     return response ?? { ok: false, errorCode: 'host-bad-response' };
-  } catch {
-    return { ok: false, errorCode: 'host-unreachable' };
+  } catch (error) {
+    return toDiagnosticsFailure(error);
   }
 }
 
