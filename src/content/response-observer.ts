@@ -216,6 +216,8 @@ export function createResponseObserver(deps: ResponseObserverDeps): ResponseObse
   // it for this answer, which shows as its content changing while the turn is running.
   const isOurMessage = (el: Element): boolean => {
     if (closestMatchesAny(el, site.response.userMessageSelectors)) return false;
+    // Fresh nodes that merely re-render history from before the vault was in use are not ours.
+    if (deps.epoch && !deps.epoch.accepts(el)) return false;
     const before = baseline.get(el);
     if (before === undefined || adopted.has(el)) return true;
     if (hashText(el.textContent ?? '') === before) return false;
