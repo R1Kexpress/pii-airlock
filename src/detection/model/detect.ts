@@ -1,4 +1,5 @@
 import type { DetectionSpan } from '../types';
+import { formatModelCallErrorCode } from '../../firebase/ai-error';
 import { buildUserPrompt } from './prompt';
 import { locateFindings } from './locate';
 import { ModelOutputError, parseModelFindings } from './parse';
@@ -44,11 +45,7 @@ export class ModelDetectionError extends Error {
 }
 
 function errorCodeOf(error: unknown): string {
-  if (typeof error === 'object' && error !== null) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string' && /^[\w:/.-]{1,64}$/.test(code)) return code;
-  }
-  return 'model-call-failed';
+  return formatModelCallErrorCode(error);
 }
 
 export async function detectSpansWithClient(
