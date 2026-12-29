@@ -12,6 +12,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:precision-recall": "vitest run tests/precision-recall",
+    "bench": "vitest run tests/precision-recall/bench.cli.test.ts",
+    "bench:worksheet": "node tests/precision-recall/generate-labeling-worksheet.mjs",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "lint": "eslint ."

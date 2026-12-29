@@ -34,7 +34,8 @@ npm install
 | `npm run dev`  | Vite dev build with CRX HMR      |
 | `npm run build`| Production extension to `dist/`  |
 | `npm test`     | Vitest unit tests                |
-| `npm run test:precision-recall` | Regex layer metrics on `tests/data/labeled-prompts.json` (draft labels) |
+| `npm run bench` | Regex precision/recall/F1 on `tests/data/labeled-prompts.json` (all vs reviewed-only) |
+| `npm run test:precision-recall` | Vitest guard for the labeled benchmark dataset |
 | `npm run test:e2e` | Playwright e2e (requires `npm run build` first) |
 | `npm run lint` | ESLint                           |
 
