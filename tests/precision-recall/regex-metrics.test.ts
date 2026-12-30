@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   computeRegexLayerMetrics,
-  formatMetricsTable,
+  formatBenchmarkReport,
   type LabeledDataset,
 } from './metrics';
 
@@ -20,20 +20,21 @@ function loadDataset(): LabeledDataset {
 describe('regex layer precision/recall (labeled set)', () => {
   const dataset = loadDataset();
 
-  it('runs metrics and prints per-category report', () => {
-    const result = computeRegexLayerMetrics(dataset);
-
-    console.log(
-      `\n[labeled-prompts.json status=${result.labelStatus}]\n${formatMetricsTable(result.perCategory)}\n` +
-        `micro precision=${result.micro.precision.toFixed(3)} recall=${result.micro.recall.toFixed(3)}`,
-    );
-
-    expect(dataset.prompts.length).toBeGreaterThanOrEqual(28);
-    expect(result.labelStatus).toBe('draft');
+  it('runs metrics on expanded synthetic dataset', () => {
+    expect(dataset.prompts.length).toBeGreaterThanOrEqual(150);
+    expect(dataset.labelStatus).toBe('draft');
+    expect(dataset.prompts.every((p) => p.reviewed === false)).toBe(true);
+    expect(dataset.prompts.every((p) => p.labelSource === 'synthetic')).toBe(true);
 
     for (const prompt of dataset.prompts) {
       expect(prompt.id).toBeTruthy();
       expect(prompt.text.length).toBeGreaterThan(0);
     }
+
+    const all = computeRegexLayerMetrics(dataset, { reviewedOnly: false });
+    console.log(`\n${formatBenchmarkReport(all)}\n`);
+
+    const reviewedOnly = computeRegexLayerMetrics(dataset, { reviewedOnly: true });
+    expect(reviewedOnly.promptCount).toBe(0);
   });
 });

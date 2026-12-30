@@ -41,7 +41,31 @@ npm install
 
 ### Firebase config (hybrid inference)
 
-Hybrid model detection needs Firebase web config at **build time** (never committed):
+| Command        | Purpose                          |
+|----------------|----------------------------------|
+| `npm run dev`  | Vite dev build with CRX HMR      |
+| `npm run build`| Production extension to `dist/`  |
+| `npm test`     | Vitest unit tests                |
+| `npm run bench` | Regex precision/recall/F1 on `tests/data/labeled-prompts.json` (all vs reviewed-only) |
+| `npm run test:precision-recall` | Vitest guard for the labeled benchmark dataset |
+| `npm run test:e2e` | Playwright e2e (requires `npm run build` first) |
+| `npm run lint` | ESLint                           |
+
+## Firebase AI Logic (hybrid inference)
+### Firebase config (extension hybrid inference)
+
+Config is injected at build time and never committed. Copy `.env.example` to `.env.local`, fill in
+the Firebase web config, and (for debug builds) `VITE_APPCHECK_DEBUG_TOKEN` (`true` to have the SDK
+generate one, then register it in the Firebase console, or paste a registered token). `.env*` files
+are git-ignored. Then `npm run build`.
+
+- Inference runs in an offscreen document (`src/inference/offscreen.html`), because the Prompt API
+  is not expected to exist in the service worker. The service worker only routes messages.
+- The popup shows the inference mode setting and which backend ran last (from the SDK's
+  `inferenceSource`). Default is prefer-on-device; cloud-only and on-device-only exist for testing.
+- `chrome-extension://<id>/src/diagnostics/diagnostics.html` (popup: "Open diagnostics") downloads
+  the on-device model (needs a click), checks `LanguageModel` in the page and in the offscreen
+  host, and runs detection per mode.
 
 1. Copy `.env.example` to `.env.local` and fill in values from the Firebase console.
 2. For local/debug builds, set `VITE_APPCHECK_DEBUG_TOKEN` (`true` lets the SDK print a token to register in the console, or paste a registered token).
