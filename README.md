@@ -4,8 +4,7 @@ Chrome extension (Manifest V3) that scans chat prompts for sensitive data, repla
 
 Built for the [#BuildHybridAI 2026](https://buildhybridai.devpost.com/) hackathon. Optional **Firebase AI Logic** hybrid inference adds model-assisted detection (Gemini Nano on-device when the browser supports it, cloud Gemini otherwise).
 
-![Demo flow](docs/media/demo.gif)  
-<!-- Maintainer: add docs/media/demo.gif (screen recording of mask → send → restore). -->
+![Demo: a prompt with an email and phone number is intercepted, Gemini receives [EMAIL_1] and [PHONE_1], and the reply is restored with the real values](docs/media/demo.gif)
 
 ## Why this exists
 
